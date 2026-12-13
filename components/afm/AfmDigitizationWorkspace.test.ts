@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   AfmSourceResultComparison,
   InheritedPanelContext,
+  ExtractionOutcomeSummary,
   splitDisplaySegments,
   type AxisForm,
   type DigitizationCandidate,
@@ -97,7 +98,27 @@ assert.match(contextHtml, /Figure 1 · Panel A/);
 assert.match(contextHtml, /\[Li\(G4\)\]TFSI/);
 assert.match(contextHtml, /HOPG/);
 assert.match(contextHtml, /\+1 V/);
-assert.match(contextHtml, /INFERRED · REVIEW REQUIRED/);
+assert.match(contextHtml, /Panel conditions/);
+assert.match(contextHtml, />Extracted</);
+assert.doesNotMatch(contextHtml, /INFERRED · REVIEW REQUIRED/);
+assert.match(contextHtml, /Condition matching details/);
+
+const outcomeHtml = renderToStaticMarkup(createElement(ExtractionOutcomeSummary, { outcome: {
+  extractionSummary: { returnedCandidateCount: 5, rejectedCandidateCount: 1, omittedPanelCount: 1, autoCalibratedCount: 5, relativeOnlyCount: 0 },
+  rejectedCandidates: [{ id: "f", page: 5, figureLabel: "3", panelLabel: "F", stage: "trace", reasons: ["Curve pixels could not be separated."] }],
+} }));
+assert.match(outcomeHtml, /5 curve\(s\) extracted · 1 panel\(s\) need attention/);
+assert.match(outcomeHtml, /Figure 3 · Panel F/);
+assert.match(outcomeHtml, /Curve pixels could not be separated/);
+assert.doesNotMatch(outcomeHtml, /\d+%/);
+const controlOnlyHtml = renderToStaticMarkup(createElement(ExtractionOutcomeSummary, { outcome: {
+  extractionSummary: { returnedCandidateCount: 1, rejectedCandidateCount: 2, omittedPanelCount: 0, autoCalibratedCount: 1, relativeOnlyCount: 0 },
+  rejectedCandidates: [{ id: "argon", page: 2, figureLabel: "1", stage: "figure-eligibility", reasons: ["Non-ionic-liquid control excluded."] }],
+} }));
+assert.doesNotMatch(controlOnlyHtml, /panel\(s\) need attention/, "Intentional control exclusions are diagnostics, not missing-panel failures.");
+assert.match(workspaceSource, /Recognition technical details/);
+assert.match(workspaceSource, /Physical axes extracted/);
+assert.doesNotMatch(workspaceSource, /AUTO · \$\{Math\.round\(calibration\.confidence/);
 
 const separated = splitDisplaySegments([{ x: 0, y: 0 }, { x: 5, y: 4 }, { x: 90, y: 90 }, { x: 94, y: 92 }], 100, 100);
 assert.equal(separated.length, 2, "disconnected pixels must render as separate segments rather than a false diagonal");

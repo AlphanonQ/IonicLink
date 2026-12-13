@@ -18,7 +18,7 @@ export const DOMAINS: Domain[] = ["tribology", "conductivity", "diffusion"];
 export const DEFAULT_DOMAIN: Domain = "tribology";
 
 /** Provider that produced an extracted record candidate. */
-export type ExtractionSource = "openai-compatible" | "anthropic" | "mock";
+export type ExtractionSource = "openai-compatible" | "anthropic" | "source-evidence" | "mock";
 
 /** Extraction provenance retained after a batch candidate becomes a record. */
 export interface ExtractionMetadata {

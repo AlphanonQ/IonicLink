@@ -9,6 +9,10 @@ export interface AfmPhysicalAxes {
   yUnit: string;
 }
 
+export function afmOrdinateLabel(unit: string): string {
+  return /^(?:mN|N)\/m$/.test(unit.trim()) ? "Force / radius" : "Force";
+}
+
 export interface AfmAutomaticAxisCalibration {
   status: "auto-calibrated" | "relative-only";
   axes: AfmPhysicalAxes | null;

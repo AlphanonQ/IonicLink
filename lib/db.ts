@@ -995,7 +995,7 @@ export function commitJob(
       ? { source: job.source, ...(job.model ? { model: job.model } : {}) }
       : undefined;
     const chosen = extraction
-      ? selected.map((candidate) => ({ ...candidate, extraction }))
+      ? selected.map((candidate) => ({ ...candidate, extraction: candidate.extraction ?? extraction }))
       : selected;
     const created = createRecords(domain, chosen, "review");
     const updated = updateJob(domain, id, { status: "committed", recordCount: created.length, recordIds: created.map((record) => record.id), error: null })!;

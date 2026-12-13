@@ -1,3 +1,5 @@
+import { separateAfmTracePixels, type AfmTraceSeparationOptions } from "./traceSeparation";
+
 export interface AfmPlotBox {
   left: number;
   top: number;
@@ -61,6 +63,59 @@ interface Run {
 }
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+export type AfmSeriesDigitizationOptions = AfmDigitizationOptions & AfmTraceSeparationOptions;
+
+/**
+ * Independently digitize automatically inferred trace colours, including black.
+ * This does not pool colours or promote confidence/review status. A caption or
+ * legend identifying the black stroke as a fit can exclude it explicitly while
+ * keeping the coloured measured markers. Coordinates are source-supported and
+ * each native raster gap remains an explicit segment boundary.
+ */
+export function digitizeAfmSeriesRgba(source: PixelSource, options: AfmSeriesDigitizationOptions = {}): AfmDigitizationAnalysis[] {
+  const { width, height, data } = source;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 24 || height < 24) throw new Error("The uploaded figure is too small to digitize.");
+  if (data.length < width * height * 4) throw new Error("The image pixel buffer is incomplete.");
+  if (options.traceMode === "density-ridge") return [digitizeAfmRgba(source, options)];
+  const axes = detectPlotBox(source);
+  const plotBox = normalizePlotBox(options.plotBox ?? axes.box, width, height);
+  return separateAfmTracePixels(source, plotBox, options).map((trace) => {
+    const xs = trace.points.map((point) => point.x); const ys = trace.points.map((point) => point.y);
+    const xSpan = Math.max(...xs) - Math.min(...xs); const ySpan = Math.max(...ys) - Math.min(...ys);
+    const lengths = trace.segmentStarts.map((start, index) => (trace.segmentStarts[index + 1] ?? trace.points.length) - start);
+    const largestSegmentShare = Math.max(...lengths) / trace.points.length;
+    const rejectionReasons: string[] = [];
+    if (trace.points.length < (trace.markerOnly ? 5 : 24)) rejectionReasons.push("Too few connected trace samples were found.");
+    if (!options.plotBox && axes.confidence < 0.42) rejectionReasons.push("No reliable pair of plot axes was detected.");
+    if (trace.monochrome && trace.markerOnly && axes.confidence < 0.65) rejectionReasons.push("Black marker candidates require independently detected plot axes; text fragments are not measurements.");
+    if (Math.max(xSpan, ySpan) < 0.3 || xSpan < 0.08 || ySpan < 0.08) rejectionReasons.push("The detected pixels do not span a plausible force-distance trace.");
+    if (trace.coverage < (trace.markerOnly ? 0.06 : 0.16)) rejectionReasons.push("Trace coverage is too small for a publishable curve.");
+    if (trace.maskDensity > 0.18) rejectionReasons.push("The coloured region is too dense to be a single curve.");
+    // Real sampled curves can contain many native gaps. Fragment count alone
+    // cannot distinguish them from text: glyph-sized fragments are suspicious,
+    // whereas long contact/tail strokes remain data even when disconnected.
+    // This changes classification only; the native gaps are never filled.
+    if (options.annotationHandling !== "pre-masked" && !trace.markerOnly && trace.nativeComponentCount > 10 && trace.largestNativeComponentShare < 0.24 && trace.longStrokePixelShare < 0.75) rejectionReasons.push("The result is dominated by disconnected text or annotation fragments.");
+    const traceConfidence = clamp01(trace.colorConfidence * 0.34 + Math.min(1, trace.coverage / 0.62) * 0.38 + Math.min(1, trace.points.length / 80) * 0.18 + (1 - Math.min(1, trace.maskDensity / 0.2)) * 0.1 - trace.annotationRisk * 0.24 - (trace.monochrome ? 0.08 : 0));
+    const confidence = clamp01(axes.confidence * 0.42 + traceConfidence * 0.58);
+    const isLikelyCurve = !rejectionReasons.length;
+    const warnings = [...rejectionReasons];
+    if (!options.plotBox && axes.confidence < 0.55) warnings.push("Plot axes were estimated. Confirm the crop before using the coordinates.");
+    if (trace.monochrome) warnings.push("A black/grey trace fallback was used; labels and arrows require close overlay review.");
+    if (trace.markerOnly) warnings.push("Only measured marker centres were retained; no connecting or fitted line was invented.");
+    if (trace.segmentStarts.length > 1) warnings.push("Native disconnected source components are preserved as separate segments.");
+    if (options.annotationHandling === "pre-masked") warnings.push("Annotation removal was supplied by a source-reviewed mask; automatic annotation removal was not applied a second time.");
+    warnings.push("Physical axis values and units are resolved from the paper before export; unresolved axes keep the result out of the dataset.");
+    return {
+      width, height, plotBox, normalizedPoints: trace.points, segmentStarts: trace.segmentStarts, traceColor: trace.color,
+      confidence: round(confidence, 4), axisConfidence: round(axes.confidence, 4), traceConfidence: round(traceConfidence, 4), coverage: round(trace.coverage, 4),
+      isLikelyCurve, rejectionReasons, xSpan: round(xSpan, 4), ySpan: round(ySpan, 4), largestSegmentShare: round(largestSegmentShare, 4),
+      quality: isLikelyCurve && !trace.monochrome && confidence >= 0.78 ? "high" : isLikelyCurve && confidence >= 0.5 ? "medium" : "low",
+      warnings, traceMode: trace.monochrome ? "monochrome-fallback" : "line-centreline",
+    };
+  });
+}
 
 /**
  * Deterministic, local-first AFM curve digitizer.
@@ -208,7 +263,7 @@ function detectPlotBox(source: PixelSource): { box: AfmPlotBox; confidence: numb
   let bestVertical = { x: -1, run: { start: 0, end: 0, hits: 0 }, score: 0 };
 
   for (let x = xStart; x <= xEnd; x += 1) {
-    const run = longestRun(yStart, yEnd, (y) => isAxisPixel(source, x, y), 2);
+    const run = longestRun(yStart, yEnd, (y) => isAxisPixel(source, x, y), Math.max(2, Math.round(height * 0.015)));
     const length = run.end - run.start + 1;
     const score = length * (run.hits / Math.max(1, length));
     if (score > bestVertical.score) bestVertical = { x, run, score };
@@ -217,10 +272,19 @@ function detectPlotBox(source: PixelSource): { box: AfmPlotBox; confidence: numb
   const horizontalYStart = Math.floor(height * 0.34);
   let bestHorizontal = { y: -1, run: { start: 0, end: 0, hits: 0 }, score: 0 };
   for (let y = horizontalYStart; y <= yEnd; y += 1) {
-    const run = longestRun(xStart, Math.floor(width * 0.97), (x) => isAxisPixel(source, x, y), 2);
+    const run = longestRun(xStart, Math.floor(width * 0.97), (x) => isAxisPixel(source, x, y), Math.max(2, Math.round(width * 0.015)));
     const length = run.end - run.start + 1;
     const score = length * (run.hits / Math.max(1, length));
     if (score > bestHorizontal.score) bestHorizontal = { y, run, score };
+  }
+
+  // A measured zero-force tail can obscure a light-grey baseline. Recover its
+  // extent only from a repeated perpendicular tick lattice, not from the tail
+  // itself; curve extrema must never be substituted for axis endpoints.
+  if (bestVertical.x >= 0 && bestHorizontal.y >= 0 &&
+      Math.abs(bestHorizontal.run.start - bestVertical.x) < width * 0.04) {
+    const right = horizontalTickExtent(source, bestVertical.x, bestHorizontal.y, bestHorizontal.run.end);
+    if (right !== null) bestHorizontal.run.end = right;
   }
 
   const verticalLength = bestVertical.run.end - bestVertical.run.start + 1;
@@ -260,8 +324,12 @@ function detectPlotBox(source: PixelSource): { box: AfmPlotBox; confidence: numb
     };
   }
 
-  const left = Math.min(bestVertical.x, bestHorizontal.run.start);
-  const bottom = Math.max(bestHorizontal.y, bestVertical.run.end);
+  // Short outward tick marks are not the coordinate origin. When the two
+  // long runs meet, use their intersection, not the furthest tick endpoint.
+  const left = Math.abs(bestVertical.x - bestHorizontal.run.start) < width * 0.04
+    ? bestVertical.x : Math.min(bestVertical.x, bestHorizontal.run.start);
+  const bottom = Math.abs(bestHorizontal.y - bestVertical.run.end) < height * 0.05
+    ? bestHorizontal.y : Math.max(bestHorizontal.y, bestVertical.run.end);
   return {
     box: {
       left,
@@ -271,6 +339,40 @@ function detectPlotBox(source: PixelSource): { box: AfmPlotBox; confidence: numb
     },
     confidence: clamp01(confidence),
   };
+}
+
+function horizontalTickExtent(source: PixelSource, left: number, baseline: number, currentRight: number): number | null {
+  const depth = Math.max(5, Math.round(source.height * 0.03));
+  if (baseline + depth >= source.height) return null;
+  const groups: Array<{ start: number; end: number }> = [];
+  for (let x = Math.max(0, left - 2); x < source.width * 0.98; x += 1) {
+    let hits = 0;
+    for (let y = baseline + 2; y <= baseline + depth; y += 1) if (isAxisPixel(source, x, y)) hits += 1;
+    if (hits < 5 || hits > depth) continue;
+    const last = groups[groups.length - 1];
+    if (last && last.end === x - 1) last.end = x;
+    else groups.push({ start: x, end: x });
+  }
+  const centers = groups.filter((group) => group.end - group.start < source.width * 0.015)
+    .map((group) => (group.start + group.end) / 2);
+  if (centers.length < 6) return null;
+  const early = centers.filter((value) => value <= currentRight + 3);
+  if (early.length < 5 || early[0] - left > 4) return null;
+  const spacings = early.slice(1).map((value, index) => value - early[index]).sort((a, b) => a - b);
+  let spacing = spacings[Math.floor(spacings.length / 2)];
+  if (spacing < 5 || spacing > source.width * 0.14) return null;
+  // Integer raster rounding accumulates over many ticks; fit the lattice to
+  // all early ticks instead of repeating one rounded one-tick distance.
+  const numbered = early.map((value) => ({ value, index: Math.round((value - early[0]) / spacing) }));
+  const meanIndex = numbered.reduce((sum, tick) => sum + tick.index, 0) / numbered.length;
+  const meanValue = early.reduce((sum, value) => sum + value, 0) / early.length;
+  const variance = numbered.reduce((sum, tick) => sum + (tick.index - meanIndex) ** 2, 0);
+  spacing = numbered.reduce((sum, tick) => sum + (tick.index - meanIndex) * (tick.value - meanValue), 0) / variance;
+  const origin = meanValue - spacing * meanIndex;
+  const aligned = centers.filter((value) => Math.abs((value - origin) / spacing - Math.round((value - origin) / spacing)) <= 0.22);
+  const beyond = aligned.filter((value) => value > currentRight + spacing * 0.5);
+  const right = aligned[aligned.length - 1];
+  return aligned.length >= 6 && beyond.length >= 2 && right - left >= source.width * 0.5 ? Math.round(right) : null;
 }
 
 function detectDominantTrace(source: PixelSource, box: AfmPlotBox, sensitivity: number, frameArtifactGuard: boolean) {
@@ -330,10 +432,10 @@ function detectDominantTrace(source: PixelSource, box: AfmPlotBox, sensitivity: 
     const rectangularFrameRisk = strongRowBands >= 2 && strongColumnBands >= 2 ? 1 : strongRowBands >= 2 || strongColumnBands >= 2 ? 0.34 : 0;
     const gridX = Math.max(1, Math.round(plotWidth / 420));
     const gridY = Math.max(1, Math.round(plotHeight / 360));
-    const cells = new Map<string, { x: number; y: number; r: number; g: number; b: number; weight: number; count: number }>();
+    const cells = new Map<string, { x: number; y: number; r: number; g: number; b: number; weight: number; count: number; sources: typeof candidates }>();
     for (const candidate of candidates) {
       const key = `${Math.floor((candidate.x - box.left) / gridX)}:${Math.floor((candidate.y - box.top) / gridY)}`;
-      const current = cells.get(key) ?? { x: 0, y: 0, r: 0, g: 0, b: 0, weight: 0, count: 0 };
+      const current = cells.get(key) ?? { x: 0, y: 0, r: 0, g: 0, b: 0, weight: 0, count: 0, sources: [] };
       const cellWeight = 0.4 + candidate.density;
       current.x += candidate.x * cellWeight;
       current.y += candidate.y * cellWeight;
@@ -342,12 +444,12 @@ function detectDominantTrace(source: PixelSource, box: AfmPlotBox, sensitivity: 
       current.b += candidate.b;
       current.weight += cellWeight;
       current.count += 1;
+      current.sources.push(candidate);
       cells.set(key, current);
     }
 
     let samples = [...cells.values()].map((cell) => ({
-      x: cell.x / cell.weight,
-      y: cell.y / cell.weight,
+      ...nearestSample(cell.sources, cell.x / cell.weight, cell.y / cell.weight),
       count: cell.count,
     }));
     const segmented = buildForceCurveSegments(samples, plotWidth, plotHeight, gridX, gridY, box.left, box.top, frameArtifactGuard);
@@ -558,8 +660,8 @@ function buildForceCurveSegments<T extends { x: number; y: number }>(
     .filter((component) => component.length >= 2)
     .sort((a, b) => Math.min(...a.map((sample) => sample.x)) - Math.min(...b.map((sample) => sample.x)));
   if (!retained.length) {
-    const points = buildForceCurveCenterline(usableSamples, plotWidth, plotHeight);
-    return { points, segmentStarts: points.length ? [0] : [] };
+    // Rejected frame/text components must never be resurrected by a fallback.
+    return { points: [], segmentStarts: [] };
   }
 
   const points: T[] = [];
@@ -769,106 +871,15 @@ function median(values: number[]): number {
  * scored below colour extraction because black annotations can be ambiguous.
  */
 function detectDarkTrace(source: PixelSource, box: AfmPlotBox, sensitivity: number) {
-  const plotWidth = Math.max(1, box.right - box.left);
-  const plotHeight = Math.max(1, box.bottom - box.top);
-  const isDark = (x: number, y: number) => {
-    const { r, g, b } = pixel(source, x, y);
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    return max < 118 + sensitivity * 35 && max - min < 48;
-  };
-  const strongRows = new Set<number>();
-  const strongColumns = new Set<number>();
-  for (let y = box.top + 3; y < box.bottom - 3; y += 1) {
-    let hits = 0;
-    for (let x = box.left + 3; x < box.right - 3; x += 2) if (isDark(x, y)) hits += 1;
-    if (hits > (plotWidth / 2) * 0.7) strongRows.add(y);
-  }
-  for (let x = box.left + 3; x < box.right - 3; x += 1) {
-    let hits = 0;
-    for (let y = box.top + 3; y < box.bottom - 3; y += 2) if (isDark(x, y)) hits += 1;
-    if (hits > (plotHeight / 2) * 0.7) strongColumns.add(x);
-  }
-  const nearStrong = (values: Set<number>, position: number) => values.has(position);
-  const binWidth = Math.max(2, Math.round(plotWidth / 210));
-  const bins: Array<{ x: number; groups: Array<{ y: number; top: number; bottom: number; hits: number }> }> = [];
-  for (let startX = box.left + 4; startX < box.right - 3; startX += binWidth) {
-    const ys: number[] = [];
-    for (let y = box.top + 4; y < box.bottom - 3; y += 1) {
-      if (nearStrong(strongRows, y)) continue;
-      let hits = 0;
-      for (let x = startX; x < Math.min(box.right - 3, startX + binWidth); x += 1) {
-        if (!nearStrong(strongColumns, x) && isDark(x, y)) hits += 1;
-      }
-      if (hits) ys.push(y);
-    }
-    const groups: Array<{ y: number; top: number; bottom: number; hits: number }> = [];
-    let start = 0;
-    while (start < ys.length) {
-      let end = start;
-      while (end + 1 < ys.length && ys[end + 1] - ys[end] <= 2) end += 1;
-      const top = ys[start];
-      const bottom = ys[end];
-      const length = end - start + 1;
-      if (length >= 1) groups.push({ y: (top + bottom) / 2, top, bottom, hits: length });
-      start = end + 1;
-    }
-    bins.push({ x: startX + binWidth / 2, groups });
-  }
-
-  let startIndex = -1;
-  let currentY = 0;
-  for (let index = bins.length - 1; index >= 0; index -= 1) {
-    const candidates = bins[index].groups.filter((group) => group.y > box.top + plotHeight * 0.34 && group.y < box.bottom - 3);
-    if (!candidates.length) continue;
-    const chosen = candidates.sort((a, b) => b.y + b.hits * 1.5 - (a.y + a.hits * 1.5))[0];
-    startIndex = index;
-    currentY = chosen.y;
-    break;
-  }
-  if (startIndex < 0) {
-    return { points: [] as AfmNormalizedPoint[], segmentStarts: [] as number[], color: null, coverage: 0, maskDensity: 0, annotationRisk: 0.5, colorConfidence: 0, fallbackUsed: true };
-  }
-
-  const traced: Array<{ x: number; y: number }> = [];
-  let gaps = 0;
-  let visitedBins = 0;
-  for (let index = startIndex; index >= 0; index -= 1) {
-    const bin = bins[index];
-    const maxJump = plotHeight * Math.min(0.4, 0.08 + gaps * 0.022 + sensitivity * 0.05);
-    const ranked = bin.groups
-      .map((group) => ({
-        group,
-        cost: Math.abs(group.y - currentY) + Math.max(0, group.y - currentY) * 1.4 - Math.min(10, group.hits) * 0.45,
-      }))
-      .filter(({ group }) => Math.abs(group.y - currentY) <= maxJump)
-      .sort((a, b) => a.cost - b.cost);
-    if (!ranked.length) {
-      gaps += 1;
-      if (gaps > Math.max(18, Math.round(plotWidth / binWidth * 0.16))) break;
-      continue;
-    }
-    const chosen = ranked[0].group;
-    currentY = chosen.y;
-    gaps = 0;
-    visitedBins += 1;
-    traced.push({ x: bin.x, y: chosen.y });
-    if (chosen.bottom - chosen.top >= 5) {
-      traced.push({ x: bin.x, y: chosen.top }, { x: bin.x, y: chosen.bottom });
-    }
-  }
-  traced.sort((a, b) => (a.x - box.left) / plotWidth + (a.y - box.top) / plotHeight - ((b.x - box.left) / plotWidth + (b.y - box.top) / plotHeight));
-  const points = traced.map((point) => ({ x: clamp01((point.x - box.left) / plotWidth), y: clamp01(1 - (point.y - box.top) / plotHeight) }));
-  const coverage = clamp01(visitedBins / Math.max(1, bins.length));
-  const annotationRisk = clamp01(0.18 + strongRows.size / Math.max(1, plotHeight) + strongColumns.size / Math.max(1, plotWidth));
+  const trace = separateAfmTracePixels(source, box, { sensitivity, targetColors: ["black"] })[0];
   return {
-    points,
-    segmentStarts: points.length ? [0] : [],
-    color: { r: 45, g: 45, b: 45, hex: "#2d2d2d" },
-    coverage,
-    maskDensity: points.length / Math.max(1, plotWidth * plotHeight),
-    annotationRisk,
-    colorConfidence: 0.48,
+    points: trace?.points ?? [],
+    segmentStarts: trace?.segmentStarts ?? [],
+    color: trace?.color ?? null,
+    coverage: trace?.coverage ?? 0,
+    maskDensity: trace?.maskDensity ?? 0,
+    annotationRisk: trace?.annotationRisk ?? 0,
+    colorConfidence: trace?.colorConfidence ?? 0,
     fallbackUsed: true,
   };
 }
@@ -930,7 +941,11 @@ function isAxisPixel(source: PixelSource, x: number, y: number) {
   const { r, g, b } = pixel(source, x, y);
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
-  return max < 135 && max - min < 34;
+  // Scientific publishers often render axes in light grey, while markers and
+  // traces remain saturated. Long straight-run evidence, rather than black
+  // ink alone, establishes an axis. Keep the neutrality test to avoid treating
+  // a coloured force plateau as the coordinate frame.
+  return max < 225 && max - min < 34;
 }
 
 function coloredNeighbourDensity(source: PixelSource, x: number, y: number, hue: number, tolerance: number, saturationFloor: number) {

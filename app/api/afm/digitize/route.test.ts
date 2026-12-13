@@ -4,6 +4,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { NextRequest } from "next/server";
 import { createTestAppSession } from "@/lib/auth.test-helpers";
 import { POST } from "./route";
+import { terminateAfmAxisOcrWorker } from "@/lib/afm/imageAxisOcr.server";
 
 async function main() {
   const { cookie } = await createTestAppSession();
@@ -47,6 +48,8 @@ async function main() {
     matchedPaper: { doi: string; curveIds: string[] } | null;
     axisCalibration: { status: string; axes: unknown };
     reviewRequired: boolean;
+    rejectedCandidates: Array<{ id: string; stage: string; reasons: string[] }>;
+    extractionSummary: { returnedCandidateCount: number; rejectedCandidateCount: number; autoCalibratedCount: number; relativeOnlyCount: number };
   };
   assert.equal(payload.sourceName, "synthetic-afm.png");
   assert.equal(payload.sourceType, "image");
@@ -62,6 +65,23 @@ async function main() {
   assert.equal(payload.candidates[0].panel, null);
   assert.ok(payload.candidates[0].analysis.normalizedPoints.length > 20);
   assert.ok(payload.candidates[0].analysis.axisConfidence > 0.5);
+  assert.ok(Array.isArray(payload.rejectedCandidates));
+  assert.equal(payload.extractionSummary.returnedCandidateCount, payload.candidates.length);
+  assert.equal(payload.extractionSummary.rejectedCandidateCount, payload.rejectedCandidates.length);
+  assert.equal(payload.extractionSummary.autoCalibratedCount + payload.extractionSummary.relativeOnlyCount, payload.candidates.length);
+
+  const blankCanvas = createCanvas(200, 160);
+  const blankContext = blankCanvas.getContext("2d"); blankContext.fillStyle = "white"; blankContext.fillRect(0, 0, 200, 160);
+  const blankBuffer = blankCanvas.toBuffer("image/png");
+  const blankForm = new FormData(); blankForm.set("file", new File([Uint8Array.from(blankBuffer).buffer], "blank.png", { type: "image/png" }));
+  const blankResponse = await POST(new NextRequest("http://localhost/api/afm/digitize", { method: "POST", headers: { cookie, origin: "http://localhost" }, body: blankForm }));
+  assert.equal(blankResponse.status, 422);
+  const blankPayload = await blankResponse.json() as { error: string; rejectedCandidates: Array<{ stage: string; reasons: string[] }>; extractionSummary: { returnedCandidateCount: number; rejectedCandidateCount: number } };
+  assert.match(blankPayload.error, /No credible AFM/);
+  assert.equal(blankPayload.extractionSummary.returnedCandidateCount, 0);
+  assert.ok(blankPayload.rejectedCandidates.length > 0);
+  assert.equal(blankPayload.extractionSummary.rejectedCandidateCount, blankPayload.rejectedCandidates.length);
+  assert.ok(blankPayload.rejectedCandidates.every((candidate) => candidate.reasons.length));
 
   const benchmarkPdf = process.env.AFM_MULTIPANEL_PDF;
   if (benchmarkPdf) {
@@ -179,4 +199,4 @@ async function main() {
 void main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
-});
+}).finally(() => terminateAfmAxisOcrWorker());

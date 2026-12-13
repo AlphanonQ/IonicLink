@@ -5,9 +5,10 @@ import type { CSSProperties } from "react";
 import { isMonatomicIonSmiles, resolveIonStructure, type IonKind } from "@/lib/ionStructures";
 
 const MONATOMIC_CANVAS_SIZE = 56;
+type StructureRenderStatus = "loading" | "missing" | "error" | "ready";
 
 /**
- * Renders a SMILES string as a 2D structure using smiles-drawer (canvas), with
+ * Renders a SMILES string as a 2D structure using smiles-drawer (SVG), with
  * a curated ion-name fallback for common ionic-liquid cations and anions.
  */
 export function MoleculeView({
@@ -33,7 +34,6 @@ export function MoleculeView({
   showName?: boolean;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const [ok, setOk] = useState(false);
   const inferred = resolveIonStructure(ionLabel, kind);
   // A curated/pattern-resolved identity is authoritative. Extracted SMILES are
   // used only when the label is not in the verified catalog.
@@ -55,23 +55,39 @@ export function MoleculeView({
   const atomFontSize = isCation ? 11 : 14;
   const atomFontSizeSmall = isCation ? 3 : 4.2;
   const bondLength = isCation ? 30 : 34;
+  // Bind asynchronous results to the exact drawing request. A prop change must
+  // not briefly expose the previous ion's SVG or inherit its failure state.
+  const renderKey = JSON.stringify([resolvedSmiles, structureWidth, structureHeight, viewKind]);
+  const [renderState, setRenderState] = useState<{ key: string; status: StructureRenderStatus }>(() => ({
+    key: renderKey,
+    status: monatomic ? "ready" : resolvedSmiles ? "loading" : "missing",
+  }));
+  const renderStatus: StructureRenderStatus = monatomic
+    ? "ready"
+    : !resolvedSmiles
+      ? "missing"
+      : renderState.key === renderKey ? renderState.status : "loading";
 
   useEffect(() => {
     let cancelled = false;
-    if (!resolvedSmiles || monatomicAtom || !svgRef.current) {
-      setOk(false);
-      return;
+    const setStatus = (status: StructureRenderStatus) => {
+      if (!cancelled) setRenderState({ key: renderKey, status });
+    };
+    if (!resolvedSmiles || monatomicAtom) {
+      setStatus(monatomicAtom ? "ready" : "missing");
+      return () => { cancelled = true; };
     }
-    setOk(false);
+    setStatus("loading");
     (async () => {
       try {
         const { default: SmilesDrawer } = await import("smiles-drawer");
+        if (cancelled) return;
         if (!SmilesDrawer?.SvgDrawer) {
-          setOk(false);
+          setStatus("error");
           return;
         }
         const svg = svgRef.current;
-        if (!svg) return;
+        if (!svg) { setStatus("error"); return; }
         svg.innerHTML = "";
         svg.setAttribute("width", `${structureWidth}`);
         svg.setAttribute("height", `${structureHeight}`);
@@ -108,26 +124,32 @@ export function MoleculeView({
         SmilesDrawer.parse(
           resolvedSmiles,
           (tree: unknown) => {
-            if (cancelled || !svgRef.current) return;
-            drawer.draw(tree, svgRef.current, "light", null, false);
-            setOk(true);
+            if (cancelled || svgRef.current !== svg) return;
+            try {
+              drawer.draw(tree, svg, "light", null, false);
+              setStatus("ready");
+            } catch {
+              svg.innerHTML = "";
+              setStatus("error");
+            }
           },
-          () => setOk(false)
+          () => setStatus("error")
         );
       } catch {
-        if (!cancelled) setOk(false);
+        setStatus("error");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [atomFontSize, atomFontSizeSmall, bondLength, bondThickness, drawPadding, monatomicAtom, resolvedSmiles, structureHeight, structureWidth]);
+  }, [atomFontSize, atomFontSizeSmall, bondLength, bondThickness, drawPadding, monatomicAtom, renderKey, resolvedSmiles, structureHeight, structureWidth]);
 
   return (
     <div
       data-testid={`molecule-view-${viewKind}`}
       data-smiles={resolvedSmiles ?? ""}
       data-ion-source={source}
+      data-structure-state={renderStatus}
       data-monatomic-ion={isMonatomicIon ? "true" : undefined}
       style={{ "--molecule-view-height": `${drawHeight}px` } as CSSProperties}
       className={`relative flex min-w-0 flex-1 flex-col overflow-hidden px-2 py-1.5 ${
@@ -160,10 +182,12 @@ export function MoleculeView({
                   ref={svgRef}
                   width={structureWidth}
                   height={structureHeight}
-                  aria-hidden="true"
-                  className={ok ? "molecule-canvas relative z-10 block h-auto max-w-full" : "hidden"}
+                  role="img"
+                  aria-label={`${displayName} molecular structure`}
+                  aria-hidden={renderStatus !== "ready"}
+                  className={renderStatus === "ready" ? "molecule-canvas relative z-10 block h-auto max-w-full" : "hidden"}
                 />
-                {!ok && <StructurePlaceholder kind={viewKind} ionLabel={ionLabel} hasSmiles={Boolean(resolvedSmiles)} />}
+                {renderStatus !== "ready" && <StructurePlaceholder kind={viewKind} ionLabel={ionLabel} status={renderStatus} />}
               </>
             )}
           </div>
@@ -192,18 +216,22 @@ function MonatomicIon({ atom, charge, kind }: { atom: string; charge: string; ki
   );
 }
 
-function StructurePlaceholder({ kind, ionLabel, hasSmiles }: { kind: IonKind; ionLabel?: string; hasSmiles: boolean }) {
+function StructurePlaceholder({ kind, ionLabel, status }: { kind: IonKind; ionLabel?: string; status: Exclude<StructureRenderStatus, "ready"> }) {
   const isCation = kind === "cation";
   const stroke = isCation ? "#0891b2" : "#059669";
   const label = ionLabel?.trim() || "Unknown ion";
+  const message = status === "loading" ? "Loading structure…" : status === "error" ? "Structure display failed" : "Structure unavailable";
+  const explanation = status === "loading" ? "drawing molecular structure" : status === "error" ? "SMILES could not be rendered" : "no verified SMILES";
   return (
     <div
-      data-testid={`unverified-structure-${kind}`}
+      data-testid={`${status === "loading" ? "loading" : status === "error" ? "failed" : "unverified"}-structure-${kind}`}
+      role="status"
+      aria-live="polite"
       className="relative z-10 flex h-[66px] w-[132px] flex-col items-center justify-center rounded-lg border border-dashed bg-white/80 px-2 text-center"
       style={{ borderColor: `${stroke}66` }}
-      title={`${label}: ${hasSmiles ? "SMILES could not be rendered" : "no verified SMILES"}`}
+      title={`${label}: ${explanation}`}
     >
-      <span className="text-[10px] font-bold uppercase tracking-wide" style={{ color: stroke }}>Structure not verified</span>
+      <span className="text-[10px] font-bold uppercase tracking-wide" style={{ color: stroke }}>{message}</span>
       <span className="mt-1 line-clamp-2 max-w-full break-all font-mono text-[9px] text-ink-500">{label}</span>
     </div>
   );

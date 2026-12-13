@@ -29,6 +29,24 @@ assert.deepEqual(
   "pasted text does not invent visual pages",
 );
 
+const electrochemicalOnly = `[PAGE 2]
+Figure 1. Cyclic voltammograms measured at different scan rates.
+[PAGE 3]
+Figure 2. EIS Nyquist spectra and fitted charge-transfer resistance.
+[PAGE 4]
+Table II. Electrochemical windows and capacitance measurements.
+[PAGE 5]
+Figure 3. Scanning electron microscopy of a carbon electrode.
+[PAGE 6]
+Sample synthesis and vacuum drying at 100 degrees C.`;
+assert.deepEqual(
+  selectVisualPageNumbers("conductivity", electrochemicalOnly, 6).sort((a, b) => a - b),
+  [2, 3, 4],
+  "CV, EIS and window/capacitance table evidence must be selected without the word conductivity",
+);
+assert.equal(selectVisualPageNumbers("conductivity", electrochemicalOnly, 1).length, 1, "respect the configured image budget");
+assert.deepEqual(selectVisualPageNumbers("conductivity", electrochemicalOnly, 0), []);
+
 const missingCof = tribologyModule.ingest({
   paper: { title: "Figure-only COF" },
   cation: "[EtNH3]",

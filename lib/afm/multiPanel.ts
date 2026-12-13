@@ -1,4 +1,5 @@
 import type { AfmPlotBox } from "./digitizeCurve";
+import { genericPanelMarkers } from "./figureLocalization";
 
 export type InheritedReviewStatus = "inferred";
 
@@ -14,6 +15,9 @@ export interface AfmPanelConditions {
   ionicLiquid: InheritedCondition<string>;
   substrate: InheritedCondition<string>;
   electrodePotential: InheritedCondition<number>;
+  /** Caption-local values only; absent fields must never inherit article-wide ranges. */
+  temperatureK?: InheritedCondition<number>;
+  approachRateHz?: InheritedCondition<number>;
 }
 
 /** Build conservative panel context for ordinary A-D scientific figures. */
@@ -25,10 +29,12 @@ export function inferGenericAfmPanelConditions(
   const caption = normalizePdfText(captionText);
   const document = normalizePdfText(documentText);
   const figureLabel = caption.match(/\bFig(?:ure)?\.?\s*([0-9]+[A-Za-z]?)/i)?.[1] ?? "figure";
-  const ionicLiquid = extractDocumentIonicLiquid(`${caption} ${document}`);
+  const ionicLiquid = extractDocumentIonicLiquid(caption) ?? extractDocumentIonicLiquid(document);
   const substrate = extractGenericPanelSubstrate(caption, panelLabel);
   const polarity = extractPotentialPolarity(caption, panelLabel);
   const explicitPotential = extractPanelPotential(caption, panelLabel);
+  const temperature = extractCaptionNumericCondition(caption, panelLabel, "temperature");
+  const approachRate = extractCaptionNumericCondition(caption, panelLabel, "rate");
   return {
     ionicLiquid: {
       value: ionicLiquid,
@@ -59,7 +65,78 @@ export function inferGenericAfmPanelConditions(
           ? `Figure ${figureLabel} assigns panel ${panelLabel} to a ${polarity} potential, but the numeric voltage is not stated in the caption.`
           : "No applied potential was assigned to this panel; do not infer zero volts from absence.",
     },
+    temperatureK: numericCondition(temperature, "K", figureLabel, panelLabel, "temperature"),
+    approachRateHz: numericCondition(approachRate, "Hz", figureLabel, panelLabel, "approach rate"),
   };
+}
+
+interface CaptionNumericValue { value: number; evidence: string }
+
+function numericCondition(value: CaptionNumericValue | null, unit: string, figure: string, panel: string, name: string): InheritedCondition<number> {
+  return {
+    value: value?.value ?? null,
+    unit: value ? unit : null,
+    status: "inferred",
+    confidence: value ? 0.91 : 0,
+    evidence: value ? `Figure ${figure} caption assigns panel ${panel} ${name}: ${value.evidence}`
+      : `Figure ${figure} caption does not unambiguously assign panel ${panel} a ${name}; no article-wide value was substituted.`,
+  };
+}
+
+/** Numeric values attached to panel groups, including shared-unit lists. */
+function extractCaptionNumericCondition(caption: string, panel: string, kind: "temperature" | "rate"): CaptionNumericValue | null {
+  // Some PDF fonts encode the degree sign as a separate digit-like glyph.
+  // This correction is restricted to a numeric Celsius value, never arbitrary 1s.
+  const text = caption.replace(/(\d)\s+1\s+C\b/g, "$1 °C");
+  const unit = kind === "temperature" ? "(?:°\\s*C|deg(?:rees?)?\\.?\\s*C|Celsius|K|kelvin)" : "(?:Hz|hertz)";
+  const suffix = new RegExp(`(?:^|[^\\d.])([+-]?\\d+(?:\\.\\d+)?)\\s*(${unit})?\\s*$`, "i");
+  const groups = new Map<number, { start: number; end: number; labels: string[] }>();
+  for (const marker of genericPanelMarkers(text)) {
+    const group = groups.get(marker.start) ?? { start: marker.start, end: marker.end, labels: [] };
+    group.labels.push(marker.label.toUpperCase()); groups.set(marker.start, group);
+  }
+  const list = [...groups.values()].sort((a, b) => a.start - b.start);
+  const entries = list.map((group, index) => {
+    const prefix = text.slice(list[index - 1]?.end ?? 0, group.start);
+    const match = suffix.exec(prefix);
+    return { ...group, prefix, match, unit: match?.[2] ?? null, value: match ? Number(match[1]) : null };
+  });
+  const resolved: CaptionNumericValue[] = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry.value === null || !entry.labels.includes(panel.toUpperCase())) continue;
+    let resolvedUnit = entry.unit;
+    // "50 (a,c,e) and 80 °C (b,d,f)" is a single coordinated list. The
+    // adjacent group can supply its unit, but no other sentence or condition can.
+    if (!resolvedUnit) {
+      for (const neighbour of [entries[index + 1], entries[index - 1]]) {
+        if (!neighbour?.unit) continue;
+        const later = neighbour.start > entry.start ? neighbour : entry;
+        const earlier = later === entry ? neighbour : entry;
+        const connector = text.slice(earlier.end, later.start);
+        const coordinated = new RegExp(`^\\s*(?:,\\s*)?(?:and\\s+)?[+-]?\\d+(?:\\.\\d+)?\\s*(?:${unit})?\\s*$`, "i");
+        if (coordinated.test(connector)) { resolvedUnit = neighbour.unit; break; }
+      }
+    }
+    if (!resolvedUnit) continue;
+    const value = kind === "temperature" && !/^(?:K|kelvin)$/i.test(resolvedUnit) ? entry.value + 273.15 : entry.value;
+    if (!Number.isFinite(value) || kind === "temperature" && (value <= 0 || value > 2000) || kind === "rate" && value <= 0) continue;
+    resolved.push({ value: Math.round(value * 1e8) / 1e8, evidence: `${entry.value} ${resolvedUnit}, panel group (${entry.labels.join(", ")})${entry.unit ? "" : "; unit shared by adjacent coordinated group"}.` });
+  }
+  if (resolved.length && new Set(resolved.map((item) => item.value)).size === 1) return resolved[0];
+  if (resolved.length) return null; // Contradictory assignments must remain unresolved.
+
+  // A single explicit figure-wide value may apply to every panel, but never a
+  // value attached to a different group. This deliberately does not read methods.
+  const explicit = [...text.matchAll(new RegExp(`([+-]?\\d+(?:\\.\\d+)?)\\s*(${unit})\\b`, "gi"))];
+  if (explicit.length !== 1) return null;
+  const match = explicit[0];
+  const after = text.slice((match.index ?? 0) + match[0].length);
+  if (/^\s*\(/.test(after) && genericPanelMarkers(after).some((marker) => marker.start < 3)) return null;
+  const numeric = Number(match[1]);
+  const value = kind === "temperature" && !/^(?:K|kelvin)$/i.test(match[2]) ? numeric + 273.15 : numeric;
+  if (!Number.isFinite(value) || kind === "temperature" && (value <= 0 || value > 2000) || kind === "rate" && value <= 0) return null;
+  return { value: Math.round(value * 1e8) / 1e8, evidence: `${match[0]} is the caption's sole figure-wide ${kind === "temperature" ? "temperature" : "rate"}.` };
 }
 
 export interface AfmPanelSpec {
@@ -262,6 +339,9 @@ function extractIonicLiquids(caption: string): string[] {
 }
 
 function extractDocumentIonicLiquid(text: string): string | null {
+  if (/\b(?:ethylammonium\s+nitrate|EAN)\b/i.test(text)) return "EAN";
+  if (/\b(?:propylammonium\s+nitrate|PAN)\b/i.test(text)) return "PAN";
+  if (/\b(?:butylammonium\s+nitrate|BAN)\b/i.test(text)) return "BAN";
   const bracketed = text.match(/\[([A-Za-z][A-Za-z0-9,._-]{1,14})\]\s*\[([A-Za-z][A-Za-z0-9,._-]{1,14})\]/);
   if (bracketed) return `[${bracketed[1]}][${bracketed[2]}]`;
   const expanded = text.match(/1-ethyl-3-methylimidazolium\s+bis\(trifluoromethylsulfonyl\)imide/i);
@@ -293,6 +373,8 @@ function extractGenericPanelSubstrate(caption: string, panelLabel: string): stri
   }
   const direct = caption.match(new RegExp(`([^.;()]{2,60})\\(\\s*${label}\\s*\\)`, "i"))?.[1] ?? "";
   for (const mapping of mappings) if (mapping.pattern.test(direct)) return mapping.value;
+  const wholeCaption = mappings.filter((mapping) => mapping.pattern.test(caption));
+  if (wholeCaption.length === 1) return wholeCaption[0].value;
   return null;
 }
 

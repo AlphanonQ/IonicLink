@@ -1,4 +1,6 @@
 import { first, matchAll, pageOf, snippet } from "../extractHelpers";
+import type { Paper } from "../schema";
+import { WIDE_BULK_HEADER, type PositionedBulkRow } from "./positionedBulkTable";
 import type { ConductivityExtractedFields } from "./schema";
 
 export const CONDUCTIVITY_SYSTEM_PROMPT = `You are a meticulous physical-chemistry data extractor for IonicLink's ionic-liquid electrical and interfacial-property workspace.
@@ -10,6 +12,7 @@ Paper/figure splitting rules:
   - A multi-series plot MUST be mapped series-by-series. Set performanceFigure.seriesLabel to the exact legend label corresponding to THIS record.
   - Shared methods and figure metadata may be repeated across records, but a reported value or key point must remain attached only to its matching ionic liquid, formulation, and conditions.
   - A temperature/concentration/potential sweep may yield several unique-condition records for one ionic liquid. Those records may cite the same source figure and matching series.
+  - A row with only ONE measured target (such as conductivity with a blank viscosity cell) is a valid record. Read column headers, footnotes, and cell positions; never shift later values into empty cells. In a salt/solvent mixture identify the base ionic liquid, preserve all reported additives and their ratio, basis and concentration, and keep this record distinct from the neat ionic liquid.
 
 Identify whenever reported: cation, anion, surface/electrode, temperature, pressure, concentration/composition, measurement method, potential reference, and electrochemical-cell/electrode configuration. Leave an unknown field empty; NEVER substitute a familiar ionic liquid.
   - Use the paper's own shorthand for ions (e.g. [BMIM], [BF4]). Add SMILES only if confident.
@@ -23,6 +26,7 @@ Strict inclusion rules:
   - electricField: only an explicit field strength with inverse-length unit (V/m, V/cm, V/nm, V/Å, etc.). A voltage, electrode potential, scan window, or current density is NOT an electric field.
   - electrodePotential: include only as a condition attached to another target property, together with its reference scale. Never emit a record containing only a potential.
   - electrochemicalWindow: include the reported stability/potential window; do not split it into unrelated endpoint records. A CV scan/test range is only a measurement condition and is NOT itself an electrochemical stability window. Prefer the paper's stated stability conclusion (for example, ">4.2 V") over the range that the instrument swept.
+  - When a stability-window table gives cathodic/anodic limits, current-density criterion, or scan rate, preserve them as separate flexible fields with the reported units and cite the table/caption. Keep the actual reference electrode distinct from the potential scale used to report those limits.
   - chargeTransferResistance: include only explicitly identified Rct, Rp, charge-transfer resistance, or polarization resistance.
   - viscosity: include a measured dynamic viscosity for the ionic liquid/electrolyte. Exclude generic background values and viscosity of an unrelated material.
 
@@ -34,6 +38,7 @@ Common (extended layer), include when present: method ("EIS" for impedance spect
   - pressure = the explicitly reported measurement pressure WITH unit (Pa, kPa, MPa, bar, atm, Torr, or psi).
   - viscosity = dynamic viscosity WITH unit (cP, mPa·s, Pa·s).
   - waterContent = e.g. "120 ppm" or "0.5 wt%" — water strongly affects conductivity, so capture it whenever stated.
+  - Separate liquid water content (for this exact liquid/formulation) from glovebox H2O/O2, solvent moisture, and drying conditions. Store explicitly reported measurement atmosphere/atmospheric limits separately in flexible[]. Do not reuse a neat-liquid water result for a salt/solvent mixture. Keep reference-electrode hardware distinct from the potential reporting scale, and test pressure distinct from drying vacuum.
 
 Unusual (flexible layer): anything notable without a formal field (atmosphere, humidity, purity) goes in flexible[] as {key, value, note}. Keep it rather than discard it; do not put formal cell/electrode fields here.
 
@@ -43,14 +48,14 @@ Dependency extraction: when a curve, table, caption, or result paragraph compare
 
 Provenance: for each value you can locate, add a provenance[] entry {field, page, figure, table, section, quote}. Use the [PAGE n] markers in the text for the page number. The quote must be copied CHARACTER-FOR-CHARACTER from the text — quotes are verified by exact search against the source PDF, so never paraphrase, reword, or elide with "..."; for a table value quote one contiguous run of the row as printed (never stitch header and value cells together); if no contiguous snippet states the value, omit the quote and cite the figure/table instead. Prioritize the target property and its conditions. Set basis honestly: "direct" only when the text states the value for THIS measurement; "inferred" (with a basisNote) when it comes from general/methods context.
 
-For each curve key point, write interpretation as one concise Chinese explanation of what that specific value says about the reported ionic liquid/electrode system. Store the original supporting excerpt in evidence and its PDF page in sourcePage; do not copy the full caption into interpretation. Preserve the matching sample, potential and temperature. A figure-wide comparison uses scope="figure-comparison", not a current-record measurement. For CV/LSV, distinguish applied scan limits from electrochemical stability thresholds and retain the threshold criterion/reference if reported. For EIS, distinguish series resistance, fitted Rct and diffusion-related slopes; the Nyquist peak is not Rct. For conductivity fits, retain the exact transformed axes and logarithm convention before interpreting a slope. Do not manufacture a peak, zero, slope or activation energy just to fill a card.
+For each curve key point, write interpretation as one concise English explanation of what that specific value says about the reported ionic liquid/electrode system. Store the original supporting excerpt in evidence and its PDF page in sourcePage; do not copy the full caption into interpretation. Preserve the matching sample, potential and temperature. A figure-wide comparison uses scope="figure-comparison", not a current-record measurement. For CV/LSV, distinguish applied scan limits from electrochemical stability thresholds and retain the threshold criterion/reference if reported. For EIS, distinguish series resistance, fitted Rct and diffusion-related slopes; the Nyquist peak is not Rct. For conductivity fits, retain the exact transformed axes and logarithm convention before interpreting a slope. Do not manufacture a peak, zero, slope or activation energy just to fill a card.
 
 Keep units exactly as reported. Set confidence (0–1) honestly. Do not invent measurements.`;
 
 /**
  * Deterministic offline extractor. Scans the text for ion shorthands,
- * conductivity tokens (mS/cm, S/m, …), and condition tokens so the Extract page
- * produces plausible conductivity candidates without an API key.
+ * conductivity tokens (mS/cm, S/m, …), and condition tokens for offline audits.
+ * Live uploads must not publish the broader heuristics in this function as measurements.
  */
 export function conductivityMockExtract(text: string): ConductivityExtractedFields[] {
   text = normalizePdfText(text);
@@ -93,7 +98,7 @@ export function conductivityMockExtract(text: string): ConductivityExtractedFiel
     }
     const water = findWaterContent(nearby, text);
     const concentration = target.concentration ?? findMeasurementConcentration(nearby, text, target.field) ?? undefined;
-    const performanceFigure = findNearbyPerformanceFigure(text, target, {
+    const performanceFigure = target.performanceFigure ?? findNearbyPerformanceFigure(text, target, {
       cation: ions.cation,
       anion: ions.anion,
       temperature,
@@ -130,6 +135,11 @@ export function conductivityMockExtract(text: string): ConductivityExtractedFiel
       viscosity: target.field === "viscosity" ? target.value : undefined,
       waterContent: water ?? undefined,
       concentration,
+      density: target.density,
+      cellConstant: target.cellConstant,
+      workingElectrode: target.workingElectrode,
+      counterElectrode: target.counterElectrode,
+      referenceElectrode: target.referenceElectrode,
       performanceFigure: performanceFigure ?? undefined,
       flexible,
       provenance,
@@ -182,11 +192,24 @@ interface ElectrochemicalTarget {
   structured?: boolean;
   potentialReference?: string;
   table?: string;
+  density?: string;
+  cellConstant?: string;
+  workingElectrode?: string;
+  counterElectrode?: string;
+  referenceElectrode?: string;
+  cellConfiguration?: string;
+  cellSetup?: string;
+  setupPage?: number;
+  methodPage?: number;
+  performanceFigure?: ConductivityExtractedFields["performanceFigure"];
+  quote?: string;
+  section?: string;
   flexible?: NonNullable<ConductivityExtractedFields["flexible"]>;
 }
 
 function normalizePdfText(text: string): string {
   return text
+    .replace(/(\bcm)\u0003(?=1\b)/gi, "$1−")
     .replace(/[\u0000\u0001](?=\s*\d)/g, "−")
     .replace(/[\u0003\u000e](?=\s*C\b)/g, "°")
     .replace(/[\u0000-\u0008\u000b\u000c\u000f-\u001f]/g, "")
@@ -292,7 +315,9 @@ function collectElectrochemicalTargets(text: string): ElectrochemicalTarget[] {
   const candidates: ElectrochemicalTarget[] = [];
   const number = String.raw`(?:10\s*[-−]\s*\d+|[-+~≈<>≤≥]?\s*\d+(?:\.\d+)?(?:\s*[x×]\s*10\s*[-−]?\s*\d+|[eE][-+]?\d+)?)`;
   collectPairedBulkPropertyTableRows(text, candidates);
+  collectSingleBulkPropertyTableRows(text, candidates);
   collectWideBulkPropertyTableRows(text, candidates);
+  collectFormulationConductivityStatements(text, candidates);
   collectTemperatureMatrixTables(text, candidates);
   collectElectrochemicalWindowTableRows(text, candidates);
   collectPotentialWindowCriterionTables(text, candidates);
@@ -412,19 +437,42 @@ function collectPairedBulkPropertyTableRows(text: string, output: Electrochemica
   const headerPattern = /Ionic\s+liquids\s+Viscosity\s*(\d+(?:\.\d+)?)?\s*°\s*C\s*\(\s*Pa(?:\.|·)?s\s*\)\s+Ionic\s+conductivity\s*(\d+(?:\.\d+)?)?\s*°\s*C\s*\(\s*S(?:\.|\/)?m[-−⁻]?1\s*\)/giu;
   for (const header of text.matchAll(headerPattern)) {
     if (header.index === undefined) continue;
-    const temperature = `${header[1] || header[2]} °C`;
-    if (!/^\d/.test(temperature)) continue;
     const start = header.index + header[0].length;
-    const table = text.slice(start, start + 1600);
-    const rowPattern = /^\s*([A-Za-z][A-Za-z0-9().,+-]{2,50})\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*$/gmu;
+    const table = text.slice(start, start + 1600).split(/\n[ \t]*(?:\[PAGE\s+\d+\]|Table\s+\w+|Fig\.)/i)[0];
+    // Keep missing cells in their original column. Filtering blank/dash tokens
+    // first would silently turn a conductivity into a viscosity (or vice versa).
+    const rowPattern = /^[ \t]*([^\s]{3,65})[ \t]+(\d+(?:\.\d+)?|[—–−-]|NA|N\/A)[ \t]+(\d+(?:\.\d+)?|[—–−-]|NA|N\/A)[ \t]*$/gmu;
     for (const row of table.matchAll(rowPattern)) {
       if (row.index === undefined) continue;
       const ions = parseCompactIonPair(row[1]);
       if (!ions) continue;
       const index = start + row.index;
-      const shared = { index, cation: ions.cation, anion: ions.anion, temperature, surface: "bulk liquid", structured: true };
-      output.push({ ...shared, field: "viscosity", value: `${row[2]} Pa·s`, method: "viscometer" });
-      output.push({ ...shared, field: "conductivity", value: `${row[3]} S/m`, method: "impedance spectroscopy" });
+      const shared = { index, cation: ions.cation, anion: ions.anion, surface: "bulk liquid", structured: true, quote: row[0].trim() };
+      if (positiveCell(row[2]) && header[1]) output.push({ ...shared, temperature: `${header[1]} °C`, field: "viscosity", value: `${row[2]} Pa·s`, method: "viscometer" });
+      if (positiveCell(row[3]) && header[2]) output.push({ ...shared, temperature: `${header[2]} °C`, field: "conductivity", value: `${row[3]} S/m`, method: "impedance spectroscopy" });
+    }
+  }
+}
+
+function positiveCell(cell: string | undefined): boolean {
+  return Boolean(cell && /^\d+(?:\.\d+)?$/.test(cell) && Number(cell) > 0);
+}
+
+/** A table does not have to report both viscosity and conductivity. */
+function collectSingleBulkPropertyTableRows(text: string, output: ElectrochemicalTarget[]) {
+  const headerPattern = /^(?:Ionic\s+liquids?|Electrolytes?|Samples?)[ \t]+((?:Ionic\s+)?conductivity|Viscosity)[ \t]*(\d+(?:\.\d+)?)[ \t]*°[ \t]*C[ \t]*\(([A-Za-zµμ·. /−⁻0-9-]+)\)[ \t]*$/gimu;
+  for (const header of text.matchAll(headerPattern)) {
+    if (header.index === undefined) continue;
+    const field = /viscosity/i.test(header[1]) ? "viscosity" : "conductivity";
+    const unit = header[3].trim().replace(/\s+/g, " ");
+    if (field === "conductivity" && !/^(?:m|µ|μ|u)?S(?:\s*(?:\/|[.·])?\s*(?:cm|m)(?:[−⁻-]?1)?)$/i.test(unit)) continue;
+    if (field === "viscosity" && !/^(?:cP|(?:m)?Pa[.· ]?s)$/i.test(unit)) continue;
+    const start = header.index + header[0].length;
+    const table = text.slice(start, start + 2000).split(/\n\s*(?:\[PAGE\s+\d+\]|Table\s+\w+|Fig\.)/i)[0];
+    for (const row of table.matchAll(/^[ \t]*(\S+)[ \t]+(\d+(?:\.\d+)?)[ \t]*$/gmu)) {
+      const ions = parseCompactIonPair(row[1]);
+      if (!ions || !positiveCell(row[2])) continue;
+      output.push({ ...ions, field, value: `${row[2]} ${unit}`, index: start + (row.index ?? 0), temperature: `${header[2]} °C`, surface: "bulk liquid", method: field === "viscosity" ? "viscometer" : "conductivity cell", structured: true, quote: row[0].trim() });
     }
   }
 }
@@ -438,6 +486,7 @@ function collectWideBulkPropertyTableRows(text: string, output: ElectrochemicalT
     const table = text.slice(start, start + 5000);
     const temperatureMatch = table.match(/(?:Viscosity|conductivity)\s+at\s+(\d+(?:\.\d+)?)\s*°\s*C/i);
     const temperature = temperatureMatch ? `${temperatureMatch[1]} °C` : undefined;
+    const densityUnit = header[0].match(/(?:density|ρ|\bg)[^()\n]{0,12}\((g\s*(?:cm|m)[−⁻-]?\d+)\)/i)?.[1];
     const rowPattern = /^\s*\d+\s+(.{3,70}?\[[A-Za-z0-9,+-]{1,20}\])\s+([^\n]+)$/gmu;
     for (const row of table.matchAll(rowPattern)) {
       if (row.index === undefined) continue;
@@ -450,10 +499,257 @@ function collectWideBulkPropertyTableRows(text: string, output: ElectrochemicalT
       if (viscosity == null || conductivity == null || viscosity <= 0 || conductivity <= 0) continue;
       const index = start + row.index;
       const shared = { index, cation: ions.cation, anion: ions.anion, temperature, surface: "bulk liquid", structured: true };
-      output.push({ ...shared, field: "viscosity", value: `${viscosity} cP`, method: "viscometer" });
-      output.push({ ...shared, field: "conductivity", value: `${conductivity} mS/cm`, method: "conductivity cell" });
+      const density = densityUnit && values.length >= 3 ? `${values.at(-3)} ${densityUnit}` : undefined;
+      const flexible = densityUnit && !/[-−⁻]3$/.test(densityUnit)
+        ? [{ key: "Density unit review", value: densityUnit, note: "Unit copied from the source table; dimensional consistency requires review. No unit correction was assumed." }]
+        : [];
+      output.push({ ...shared, density, flexible, field: "viscosity", value: `${viscosity} cP`, method: "viscometer" });
+      output.push({ ...shared, density, flexible, field: "conductivity", value: `${conductivity} mS/cm`, method: "conductivity cell" });
     }
   }
+}
+
+/** Preserve a dissolved salt and mixing ratio separately from the base IL ions. */
+function parseFormulation(label: string): { cation: string; anion: string; concentration?: string; flexible: NonNullable<ConductivityExtractedFields["flexible"]> } | null {
+  const raw = label.trim().replace(/\s+/g, " ");
+  const ratioMatch = raw.match(/\s*\((\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?)([^)]*)\)\s*$/);
+  const base = ratioMatch ? raw.slice(0, ratioMatch.index).trim() : raw;
+  const additive = base.match(/^((?:Li|Na|K)(?:TFSI|TFSA|FSI|FSA|BF4|PF6|Cl|Br))\s*[-–/]\s*(.+)$/i);
+  const ions = parseCompactIonPair(additive ? additive[2] : base);
+  if (!ions) return null;
+  const flexible: NonNullable<ConductivityExtractedFields["flexible"]> = [];
+  if (additive) flexible.push({ key: "Added salt", value: additive[1] });
+  if (ratioMatch) flexible.push({ key: "Mixing ratio", value: ratioMatch[1].replace(/\s/g, ""), note: ratioMatch[2].trim() || "Basis not specified in this source label." });
+  return { ...ions, ...(additive || ratioMatch ? { concentration: raw } : {}), flexible };
+}
+
+/** Explicit respectively-bound formulations are valid even without viscosity.
+ * Collapsed PDF table blanks alone do not establish their column positions. */
+function collectFormulationConductivityStatements(text: string, output: ElectrochemicalTarget[]) {
+  const pattern = /conductivit(?:y|ies)\b[\s\S]{0,500}?\bare\s+(\d+(?:\.\d+)?)\s+and\s+(\d+(?:\.\d+)?)\s+(mS\s*(?:\/\s*cm|cm[−⁻-]?1)|S\s*\/\s*m)\s+at\s+(\d+(?:\.\d+)?)\s*°\s*C\s*,?\s*respec-?\s*tively/giu;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index === undefined) continue;
+    if (/previous|literature|comparable\s+to|reported\s+by/i.test(match[0].slice(0, 120))) continue;
+    const prefix = match[0].slice(0, match[0].lastIndexOf("are"));
+    const formulas = [...prefix.matchAll(/((?:Li|Na|K)(?:TFSI|TFSA|FSI|FSA|BF4|PF6|Cl|Br)\s*[-–/]\s*[A-Za-z][A-Za-z0-9()., \t]*?\[[A-Za-z0-9,+-]+\])\s*\((\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?)([^)]*)\)/giu)];
+    if (formulas.length !== 2) continue;
+    formulas.forEach((formula, index) => {
+      const label = `${formula[1].replace(/\s+/g, "")} (${formula[2].replace(/\s/g, "")})`;
+      const formulation = parseFormulation(label);
+      if (!formulation) return;
+      const lithium = formula[3].match(/\[Li\+\]\s*=\s*(\d+(?:\.\d+)?)\s*(mol\s*kg[−⁻-]?1)/i);
+      if (lithium) formulation.flexible.push({ key: "Lithium concentration", value: lithium[1], unit: lithium[2].replace(/\s+/g, " ") });
+      // The ratio's molar basis is explicitly present in the prose, not inferred.
+      if (/\bmol\b/i.test(formula[3])) formulation.flexible.find((item) => item.key === "Mixing ratio")!.note = "Molar ratio, as reported.";
+      output.push({ ...formulation, field: "conductivity", value: `${match[index + 1]} ${match[3].replace(/\s+/g, " ")}`, index: match.index! + (formula.index ?? 0), temperature: `${match[4]} °C`, surface: "bulk liquid", method: "conductivity cell", quote: match[0], structured: true });
+    });
+  }
+}
+
+/** Evidence suitable for live upload review. Unlike the legacy offline audit,
+ * this path never interprets a flattened wide row by its final numbers and
+ * never uses the offline fallback's inferred ion pairs or value heuristics. */
+export function collectConductivitySourceEvidence(
+  taggedText: string,
+  paper: Paper,
+  positioned: ReadonlyMap<number, PositionedBulkRow[]> = new Map(),
+): ConductivityExtractedFields[] {
+  const text = normalizePdfText(taggedText);
+  if (!isEligiblePrimaryIonicLiquidPaper(text)) return [];
+  const targets: ElectrochemicalTarget[] = [];
+  const formulations: ElectrochemicalTarget[] = [];
+  collectPairedBulkPropertyTableRows(text, targets);
+  collectSingleBulkPropertyTableRows(text, targets);
+  collectNeatAndSaltConductivityTables(text, targets);
+  collectElectrochemicalWindowTableRows(text, targets);
+  collectFormulationConductivityStatements(text, formulations);
+
+  const sameFormulation = (a: string | undefined, b: string | undefined) =>
+    Boolean(a && b && a.replace(/\s/g, "").toLowerCase() === b.replace(/\s/g, "").toLowerCase());
+  const mergedProse = new Set<ElectrochemicalTarget>();
+  for (const [page, rows] of positioned) {
+    const pageStart = text.indexOf(`[PAGE ${page}]`);
+    if (pageStart < 0) continue;
+    const pageEnd = text.indexOf("[PAGE ", pageStart + 1);
+    const pageText = text.slice(pageStart, pageEnd < 0 ? undefined : pageEnd);
+    const header = WIDE_BULK_HEADER.exec(pageText);
+    if (!header) continue;
+    const endOfHeader = header.index + header[0].length;
+    const tail = pageText.slice(endOfHeader).split(/\n[ \t]*(?:Table\s+\w+|Fig\.)/i)[0];
+    const temperatures = (property: string) => {
+      const matches = [...tail.matchAll(new RegExp(`\\b${property}\\s+at\\s+(\\d+(?:\\.\\d+)?)\\s*(°\\s*C|K\\b)`, "gi"))];
+      const distinct = new Set(matches.map((m) => `${m[1]} ${m[2].replace(/\s/g, "").toUpperCase()}`));
+      return distinct.size === 1 ? [...distinct][0] : undefined;
+    };
+    const sigmaT = temperatures("conductivity"), etaT = temperatures("viscosity"), densityT = temperatures("density");
+    for (const row of rows) {
+      const formula = parseFormulation(row.formulation);
+      if (!formula) continue;
+      const rowText = new RegExp(`^[ \\t]*${row.entry}[ \\t]+[^\\n]+`, "m").exec(tail);
+      const index = pageStart + endOfHeader + (rowText?.index ?? 0);
+      const sameProse = formulations.find((item) => item.field === "conductivity" && sameFormulation(formula.concentration, item.concentration)
+        && row.conductivity != null && Number(row.conductivity) === Number(item.value.split(/\s/)[0]) && item.temperature === sigmaT);
+      if (sameProse) mergedProse.add(sameProse);
+      const density = row.density && row.densityUnit && densityT ? `${row.density} ${row.densityUnit}` : undefined;
+      for (const [field, value, temperature, unit, method] of [
+        ["conductivity", row.conductivity, sigmaT, "mS/cm", "conductivity cell"],
+        ["viscosity", row.viscosity, etaT, "cP", "viscometer"],
+      ] as const) {
+        if (!value || !temperature) continue;
+        const directDensity = temperature === densityT ? density : undefined;
+        const flexible = (sameProse?.flexible ?? formula.flexible).map((item) => ({ ...item }));
+        if (sameProse) for (const item of flexible) {
+          const prosePage = pageOf(text, sameProse.index);
+          if (prosePage) item.note = [item.note, `PDF p. ${prosePage}, matching formulation in results text.`].filter(Boolean).join(" ");
+        }
+        if (directDensity && row.densityUnit && !/[3³]$/.test(row.densityUnit)) flexible.push({
+          key: "Density unit review", value: row.densityUnit,
+          note: "Printed unit is dimensionally unusual. Retained as reported, without conversion.",
+        });
+        targets.push({ ...formula, field, value: `${value} ${unit}`, temperature, index,
+          surface: "bulk liquid", method, table: row.table, section: `Row ${row.entry}`,
+          quote: rowText?.[0].trim(), density: directDensity, flexible, structured: true });
+      }
+    }
+  }
+  targets.push(...formulations.filter((item) => !mergedProse.has(item)));
+
+  const neatConductivityMethod = findNeatConductivityMethod(text);
+  const atmosphere = findMeasurementAtmosphere(text);
+  const liquidWaterByIon = findPreparedLiquidWater(text);
+  return mergeSameConditionRecords(targets.slice(0, 180).flatMap((target) => {
+    const page = pageOf(text, target.index);
+    if (!page || !target.cation || !target.anion || !target.temperature) return [];
+    const provenance: NonNullable<ConductivityExtractedFields["provenance"]> = [{
+      field: target.field, page, table: target.table, section: target.section, quote: target.quote,
+      basis: "direct", basisNote: "Reported value recovered from the paper; review against its source before approval.",
+    }];
+    if (target.density) provenance.push({ field: "density", page, table: target.table, section: target.section, quote: target.quote, basis: "direct" });
+    const setup = !target.concentration && target.surface === "bulk liquid" && neatConductivityMethod?.temperature === target.temperature
+      ? neatConductivityMethod : undefined;
+    const method = target.field === "electrochemicalWindow" || target.methodPage ? target.method
+      : target.field === "conductivity" && setup ? "conductivity cell" : undefined;
+    const flexible = [...(target.flexible ?? [])];
+    const hasBulkConductivity = setup && (target.field === "conductivity" || targets.some(other =>
+      other.field === "conductivity" && other.index === target.index && other.temperature === target.temperature));
+    if (atmosphere && ((target.field === "electrochemicalWindow" && target.setupPage) || hasBulkConductivity)) {
+      flexible.push(...atmosphere);
+    }
+    const liquidWater = !target.concentration
+      ? liquidWaterByIon.get(sourceIonKey(target.cation, target.anion)) : undefined;
+    if (liquidWater) provenance.push({ field: "waterContent", page: liquidWater.page, basis: "inferred",
+      basisNote: "Reported for the prepared neat ionic liquid; not a measurement of the glovebox or a later formulation." });
+    for (const field of ["cellConfiguration", "cellSetup", "workingElectrode", "counterElectrode", "referenceElectrode"] as const) {
+      if (target[field] && target.setupPage) provenance.push({ field, page: target.setupPage, basis: "inferred",
+        basisNote: "Reported configuration of the applicable LSV experiment." });
+    }
+    if (setup?.frequency) flexible.push({ key: "Conductivity frequency", value: setup.frequency, note: `Neat ionic liquid only; PDF p. ${setup.page}, methods.` });
+    if (setup && target.field === "conductivity" && method) provenance.push({ field: "method", page: setup.page, basis: "inferred", basisNote: "The methods explicitly describe a conductivity cell for the neat ionic liquid at this temperature." });
+    if (target.methodPage && method) provenance.push({ field: "method", page: target.methodPage, basis: "inferred", basisNote: "Reported specifically for ionic conductivity, not the voltammetry electrode setup." });
+    return [{ index: target.index, record: {
+      paper, cation: target.cation, anion: target.anion, [target.field]: target.value,
+      temperature: target.temperature, surface: target.surface ?? "", method,
+      waterContent: liquidWater?.value, cellConfiguration: target.cellConfiguration, cellSetup: target.cellSetup,
+      concentration: target.concentration, density: target.density, potentialReference: target.potentialReference,
+      workingElectrode: target.workingElectrode, counterElectrode: target.counterElectrode, referenceElectrode: target.referenceElectrode,
+      cellConstant: setup?.cellConstant, flexible, provenance, performanceFigure: target.performanceFigure,
+    } }];
+  }));
+}
+
+/** Explicit neat/additive columns plus a footnote resolving both marker states.
+ * An unreadable marker, missing salt assignment or unrecognized row is not
+ * evidence for a mixed composition. */
+function collectNeatAndSaltConductivityTables(text: string, output: ElectrochemicalTarget[]) {
+  // PDF extraction may yield a legacy encoding for the printed plus sign.
+  // Match it only in this labelled conductivity table and salt footnote.
+  const labels = /^[ \t]*(Table\s+[IVXLC\d]+)\s*\n\s*(Room temperature)\s+ionic conductivity of ionic liquid electrolytes\.\s*\n\s*Ionic liquid\s+Conductivity\s*\(Neat IL\)\s*\(mS\s*cm[−⁻-]1\)\s+Conductivity\s*[+þ]\s*(\d+(?:\.\d+)?)\s*M\s+(Li[A-Z][A-Za-z0-9]+)\s+or\s+(Li[A-Z][A-Za-z0-9]+)\s*\*\s*\(mS\s*cm[−⁻-]1\)/gim;
+  for (const heading of text.matchAll(labels)) {
+    const start = (heading.index ?? 0) + heading[0].length;
+    const tail = text.slice(start, start + 2100).split(/\n\s*(?:\[PAGE |Table\s+\d+)/i)[0];
+    const foot = /\bThe\s+asterisk\s+ones\s+are\s+for\s*[+þ]\s*(\d+(?:\.\d+)?)\s*M\s+(Li[A-Z][A-Za-z0-9]+)\s+and\s+values\s+without\s+asterisk\s+are\s+for\s*[+þ]\s*(\d+(?:\.\d+)?)\s*M\s+(Li[A-Z][A-Za-z0-9]+)\s*\./i.exec(tail);
+    const verified = foot && foot[2].toLowerCase() === heading[5].toLowerCase()
+      && foot[4].toLowerCase() === heading[4].toLowerCase() && Number(foot[3]) === Number(heading[3]);
+    const methods = [...text.matchAll(/ionic\s+conductivity\s+values\s+of\s+ionic\s+liquid\s+electrolytes\s+were\s+measured\s+using\s+(?:an?\s+)?[^.\[\]]{0,85}?conductivity\s+meter\s+with\s+(platinum|gold)\s+electrodes\./gi)];
+    const methodPage = methods.length === 1 ? pageOf(text, methods[0].index ?? -1) : undefined;
+    const rows = tail.slice(0, foot?.index ?? tail.length);
+    for (const row of rows.matchAll(/^[ \t]*([A-Za-z][A-Za-z0-9]+)[-–]([A-Za-z0-9]+)[ \t]+\((\d+)\)[ \t]+(\d+(?:\.\d+)?|[-–—])[ \t]+(\d+(?:\.\d+)?|[-–—])([ \t]*\*)?[ \t]*$/gm)) {
+      const pair = parseCompactIonPair(`[${row[1]}][${row[2]}]`);
+      if (!pair) continue;
+      // The only sample labels admitted are the explicit formula rows above.
+      const index = start + (row.index ?? 0);
+      const shared = { ...pair, field: "conductivity" as const, index, temperature: "room temperature", surface: "bulk liquid",
+        method: methodPage ? "conductivity meter" : undefined, methodPage, table: heading[1], section: `Sample ${row[3]}`, quote: row[0].trim(), structured: true };
+      const electrode: NonNullable<ConductivityExtractedFields["flexible"]> = methodPage ? [
+        { key: "Conductivity electrodes", value: methods[0][1], note: `PDF p. ${methodPage}; the paper does not assign working/counter/reference roles in this measurement.` },
+      ] : [];
+      if (positiveCell(row[4])) output.push({ ...shared, value: `${row[4]} mS/cm`, flexible: electrode });
+      if (verified && foot && positiveCell(row[5])) {
+        const [amount, salt] = row[6] ? [foot[1], foot[2]] : [foot[3], foot[4]];
+        output.push({ ...shared, value: `${row[5]} mS/cm`, concentration: `${amount} M ${salt}`,
+          flexible: [...electrode, { key: "Added salt", value: salt, note: `${heading[1]} footnote; assigned by the printed asterisk.` }] });
+      }
+    }
+  }
+}
+
+function sourceIonKey(cation: string, anion: string): string {
+  return [cation, anion].map(value => value.toLowerCase().replace(/\s/g, "").replace(/(\d),(?=\d)/g, "$1.")).join("|");
+}
+
+/** Only universal statements about electrochemical measurements, not preparation. */
+function findMeasurementAtmosphere(text: string): NonNullable<ConductivityExtractedFields["flexible"]> | undefined {
+  const scopes = [...text.matchAll(/\ball\s+(?:the\s+)?electro-?\s*chemical\s+measurements\s+were\s+(?:carried\s+out|performed|conducted)\s+in\s+an?\s+(argon|nitrogen)[-\s]+filled\s+glove-?\s*box\s*(?:\(([^)\[]+)\))?/gi)];
+  if (scopes.length !== 1) return undefined;
+  const match = scopes[0];
+  const page = pageOf(text, match.index ?? -1);
+  if (!page) return undefined;
+  const note = `PDF p. ${page}, explicitly reported measurement atmosphere; not liquid moisture.`;
+  const fields: NonNullable<ConductivityExtractedFields["flexible"]> = [{ key: "Measurement atmosphere", value: `${match[1].toLowerCase()}-filled glovebox`, note }];
+  const joint = match[2]?.match(/\bO[2₂]\s*(?:and|\/)\s*H[2₂]O\s*([<≤])\s*(\d+(?:\.\d+)?)\s*ppm\b/i);
+  if (joint) fields.push({ key: "Glovebox O2 and H2O", value: `${joint[1]}${joint[2]}`, unit: "ppm", note });
+  return fields;
+}
+
+/** Capture a measured neat product, and an explicitly bounded group only when
+ * its members are independently enumerated as prepared products with yields. */
+function findPreparedLiquidWater(text: string): Map<string, { page: number; value: string }> {
+  const found = new Map<string, { page: number; value: string }>();
+  const section = /\bPreparation\s+and\s+characterization\s+of\s+ionic\s+liquids\b/i.exec(text);
+  if (!section) return found;
+  const start = section.index + section[0].length;
+  const block = text.slice(start, start + 12000).split(/\n\s*\d+\.\s*Results\s+and\s+discussion\b/i)[0];
+  const products = [...block.matchAll(/\bto\s+afford\s+\d+(?:\.\d+)?\s*g\s+of\s+([A-Za-z0-9.,()]+\[[A-Za-z0-9,+-]+\])\s+\(yield[^)]*\)[\s\n\w-]{0,90}\(water\s+content\s+([<≤]?\s*\d+(?:\.\d+)?)\s+ppm\)/gi)];
+  if (products.length !== 1) return found;
+  const item = products[0];
+  const ions = parseCompactIonPair(item[1]);
+  const page = pageOf(text, start + (item.index ?? 0));
+  if (!ions || !page) return found;
+  const firstKey = sourceIonKey(ions.cation, ions.anion);
+  found.set(firstKey, { page, value: `${item[2].trim()} ppm` });
+  const after = block.slice((item.index ?? 0) + item[0].length);
+  const others = /^\.\s*The\s+others\s+were\s+similarly\s+prepared[^.]{0,160}\bwater\s+content\s+in\s+the\s+ionic\s+liquids\s+was\s+(?:less\s+than\s+|<\s*)(\d+(?:\.\d+)?)\s*ppm\s+in\s+all\s+cases\./i.exec(after);
+  if (others) {
+    for (const named of after.slice(others[0].length).matchAll(/\(([A-Za-z0-9.,()]+\[[A-Za-z0-9,+-]+\])\):\s*Yield\s+\d+(?:\.\d+)?\s*%/gi)) {
+      const pair = parseCompactIonPair(named[1]);
+      if (!pair) continue;
+      const key = sourceIonKey(pair.cation, pair.anion);
+      if (!found.has(key)) found.set(key, { page, value: `<${others[1]} ppm` });
+    }
+  }
+  return found;
+}
+
+function findNeatConductivityMethod(text: string) {
+  const methods = [...text.matchAll(/ionic\s+conductivity[^.;\n]{0,30}\bof\s+the\s+(?:neat|pure)\s+ionic\s+liquid\s+was\s+measured[\s\S]{0,170}?conductivity\s+cell[\s\S]{0,180}?\bat\s+(\d+(?:\.\d+)?)\s*°\s*C/gi)];
+  if (methods.length !== 1) return undefined;
+  const match = methods[0];
+  const page = pageOf(text, match.index ?? -1);
+  if (!page) return undefined;
+  const after = text.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 180);
+  const frequency = first(after, /the\s+data\s+(?:were|was)\s+collected\s+at\s+the\s+frequency\s+of\s+(\d+(?:\.\d+)?\s*(?:kHz|Hz|MHz))\b/i) ?? undefined;
+  const cellConstant = first(match[0], /cell\s+constant\s*[:=]\s*(\d+(?:\.\d+)?\s*cm[−-]1)/i) ?? undefined;
+  return { page, temperature: `${match[1]} °C`, frequency, cellConstant };
 }
 
 /** Temperature-by-sample matrices where the units appear only in the caption/header. */
@@ -509,29 +805,92 @@ function collectElectrochemicalWindowTableRows(text: string, output: Electrochem
   const headerPattern = /(?:Salts|ILs|Ionic\s+liquids?)\s+E\s*cathodic\s*\(V\)\s+E\s*anodic\s*\(V\)\s+EWs?\s*\(V\)/giu;
   for (const header of text.matchAll(headerPattern)) {
     if (header.index === undefined) continue;
-    const context = text.slice(Math.max(0, header.index - 1600), header.index + 2400);
-    const temperatureMatch = context.match(/(?:at|temperature(?:\s+of)?)\s+(\d+(?:\.\d+)?)\s*°\s*C/i);
-    const surface = first(context, /(glassy carbon(?: electrode)?|platinum|Pt\b|gold|Au\b|stainless steel)/i) ?? "";
+    const context = text.slice(Math.max(0, header.index - 1600, text.lastIndexOf("[PAGE ", header.index)), header.index);
+    const tableLabels = [...context.matchAll(/^[ \t]*(Table\s+[IVXLC\d]+)\s*$/gim)];
+    const tableLabel = tableLabels.at(-1);
+    const caption = tableLabel ? context.slice(tableLabel.index) : context;
+    const temperature = first(caption, /(?:at|temperature(?:\s+of)?)\s+(\d+(?:\.\d+)?\s*(?:°\s*C|K\b))/i)?.replace(/\s*°\s*C/i, " °C");
+    const potentialReference = findPotentialReference(caption, "") ?? first(caption, /(?:vs\.?|versus)\s+(Fc\s*\/\s*Fc\+)/i) ?? undefined;
+    const cutoff = first(caption, /(?:taken|evaluated|determined|measured)\s+at\s+(\d+(?:\.\d+)?)\s*mA\s*(?:\/\s*cm(?:\^?2|²)|cm\s*[−-]\s*2|cm⁻²)/i);
+    const figureLabel = first(context, /(?:polarization\s+curves?|linear\s+sweep\s+voltammograms?)[\s\S]{0,170}?\bFig(?:ure)?\.?\s*(\d+[a-z]?)\b/i);
+    const figure = figureLabel ? findLsvCaption(text, figureLabel) : null;
+    const localLsv = /\bLSV\b|linear\s+sweep\s+voltam-?\s*metry/i.test(context) || Boolean(figure);
+    const surface = first(figure?.caption ?? "", /\bon\s+(?:a\s+)?(glassy carbon(?: electrode)?|platinum(?: electrode)?|gold(?: electrode)?|stainless steel(?: electrode)?)/i)
+      ?? first(context, /\bon\s+(?:a\s+)?(glassy carbon(?: electrode)?|platinum(?: electrode)?|gold(?: electrode)?|stainless steel(?: electrode)?)/i) ?? "";
+    const method = localLsv ? "linear sweep voltammetry" : undefined;
+    const scanRate = first(figure?.caption ?? "", /scan\s+rate\s*(?::|of|was|=)?\s*(\d+(?:\.\d+)?)\s*mV\s*(?:\/\s*s\b|s\s*[−-]\s*1|s⁻¹)/i);
+    const lsvSetup = localLsv ? findUniqueLsvSetup(text, surface) : undefined;
     const start = header.index + header[0].length;
-    const table = text.slice(start, start + 1800);
-    const rowPattern = /^\s*([^\s]{3,70})\s+([-−]?\d+(?:\.\d+)?)\s+([-−]?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*$/gmu;
+    const table = text.slice(start, start + 1800).split(/\n[ \t]*(?:\[PAGE\s+\d+\]|Table\s+\w+|Fig\.)/i)[0];
+    const rowPattern = /^[ \t]*(.{3,70}?\[[A-Za-z0-9,+-]{1,20}\])[ \t]+([-−+]?\d+(?:\.\d+)?)[ \t]+([-−+]?\d+(?:\.\d+)?)[ \t]+(\d+(?:\.\d+)?)[ \t]*$/gmu;
     for (const row of table.matchAll(rowPattern)) {
       if (row.index === undefined) continue;
       const ions = parseCompactIonPair(row[1]);
       if (!ions) continue;
+      const index = start + row.index;
+      const page = pageOf(text, index);
+      const limitUnit = potentialReference ? `V vs ${potentialReference}` : "V";
+      const tableNote = `${tableLabel?.[1] ?? "Window table"}${page ? `, PDF p. ${page}` : ""}.`;
+      const flexible: NonNullable<ConductivityExtractedFields["flexible"]> = [
+        { key: "Cathodic limit", value: row[2], unit: limitUnit, note: tableNote },
+        { key: "Anodic limit", value: row[3], unit: limitUnit, note: tableNote },
+        ...(cutoff ? [{ key: "Cut-off current density", value: cutoff, unit: "mA/cm²", note: tableNote }] : []),
+        ...(scanRate && figure ? [{ key: "Scan rate", value: scanRate, unit: "mV/s", note: `${figure.label}${figure.page ? `, PDF p. ${figure.page}` : ""}, caption.` }] : []),
+      ];
       output.push({
         field: "electrochemicalWindow",
         value: `${row[4]} V`,
-        index: start + row.index,
+        index,
         cation: ions.cation,
         anion: ions.anion,
-        temperature: temperatureMatch ? `${temperatureMatch[1]} °C` : undefined,
+        temperature,
         surface,
-        method: "linear sweep voltammetry",
+        method,
+        potentialReference,
+        table: tableLabel?.[1],
+        quote: row[0].trim(),
+        workingElectrode: surface || undefined,
+        counterElectrode: lsvSetup?.counter,
+        referenceElectrode: lsvSetup?.reference,
+        cellConfiguration: lsvSetup ? "three-electrode" : undefined,
+        cellSetup: lsvSetup?.cell,
+        setupPage: lsvSetup?.page,
+        flexible,
+        ...(figure ? { performanceFigure: {
+          figure: figure.label, page: figure.page, curveType: "LSV",
+          xAxis: `Potential (${limitUnit})`,
+          seriesLabel: `${ions.cation}${ions.anion}`,
+          primaryField: "electrochemicalWindow", caption: figure.caption,
+          keyPoints: [
+            { label: "Electrochemical window", value: `${row[4]} V`, field: "electrochemicalWindow", kind: "reported-value", source: "paper-text", sourcePage: page, evidence: row[0].trim(), scope: "record" },
+            ...flexible.map((item) => ({ label: item.key, value: `${item.value} ${item.unit}`, kind: "reported-value" as const, source: "paper-text" as const, sourcePage: item.key === "Scan rate" ? figure.page : page, note: item.note, scope: "record" as const })),
+          ], dataStatus: "reported-key-points",
+        } } : {}),
         structured: true,
       });
     }
   }
+}
+
+function findLsvCaption(text: string, label: string) {
+  // `label` is restricted by the caller to digits and an optional panel letter.
+  const match = new RegExp(`^Fig(?:ure)?\\.?\\s*${label}\\.\\s*(Linear\\s+sweep\\s+voltam[^\\n]*(?:\\n[^\\n]{1,150}){0,4})`, "im").exec(text);
+  if (!match) return null;
+  const caption = match[1].split(/\n(?:Fig\.|Table\s|\[PAGE\s|\d+\.\d+\.)/i)[0].split(/(?<=redox couple for each salt\.)/i)[0];
+  return { label: `Fig. ${label}`, page: pageOf(text, match.index), caption: caption.replace(/\s+/g, " ").trim() };
+}
+
+function findUniqueLsvSetup(text: string, surface: string) {
+  if (!surface) return undefined;
+  const setups = [...text.matchAll(/(?:Linear\s+sweep\s+voltammetry\s*\(LSV\)|\bLSV\b)\s+was\s+(?:performed|conducted)[\s\S]{0,480}?three[-\s]+electrode\s+cell[\s\S]{0,350}?reference\s+electrode/gi)];
+  if (setups.length !== 1 || !setups[0][0].toLowerCase().includes(surface.toLowerCase())) return undefined;
+  const setup = setups[0][0];
+  return {
+    cell: first(setup, /((?:standard\s+)?three[-\s]+electrode\s+cell)/i) ?? undefined,
+    page: pageOf(text, setups[0].index ?? -1),
+    counter: first(setup, /\b((?:Pt|platinum|Au|gold|carbon|graphite)\s+(?:wire|foil|rod|mesh))\s+counter\s+electrode/i) ?? undefined,
+    reference: first(setup, /\b([A-Za-z0-9]+[−+-]?\s*\/\s*[A-Za-z0-9]+[−+-]?)\s+reference\s+electrode/i) ?? undefined,
+  };
 }
 
 /** Potential-window tables evaluated at explicit cut-off current densities. */
@@ -611,9 +970,11 @@ function collectImpedanceParameterTableRows(text: string, output: Electrochemica
 
 function parseCompactIonPair(label: string): { cation: string; anion: string } | null {
   const cleaned = label.replace(/[;,]+$/g, "").trim();
-  const bracketed = cleaned.match(/^(.{2,50}?)\[([A-Za-z0-9,+-]{1,20})\]$/);
-  if (bracketed && !/^(?:Li|Na|K)$/i.test(bracketed[1])) {
-    return { cation: `[${bracketed[1]}]`, anion: `[${bracketed[2]}]` };
+  const bracketed = cleaned.match(/^(?:\[([^\[\]]{1,50})\]|([^\[\]]{1,50}?))[ \t]*\[([A-Za-z0-9,+-]{1,20})\]$/);
+  if (bracketed) {
+    const cation = (bracketed[1] ?? bracketed[2]).trim();
+    if (!cation || /^(?:Li|Na|K|Mg|Ca|Cs|Rb)\+?$/i.test(cation) || /[/:]/.test(cation)) return null;
+    return { cation: `[${cation}]`, anion: `[${bracketed[3]}]` };
   }
   const compact = cleaned.match(/^([A-Za-z][A-Za-z0-9().,+-]{1,40}?)(TFSI|TFSA|NTf2|FSI|BF4|PF6|DCA|FAP|TfO|OTf)$/i);
   if (!compact || /^(?:Li|Na|K)$/i.test(compact[1])) return null;

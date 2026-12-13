@@ -2,7 +2,26 @@ import type { AfmCurveRecord } from "./afmCurves";
 import type { CuratedField } from "./interfacialExperiment";
 import type { AfmCurveDependency } from "./curveDependencies";
 
+const ordinateQuantity = (unit: string) => /^(?:mN|N)\/m$/.test(unit) ? "force_per_radius" : "force";
+
 export type AfmExportFormat = "csv" | "json" | "png";
+
+/** Zero-based point-row offsets; the first point always begins a segment. */
+export function afmCurveSegmentStarts(points: ReadonlyArray<readonly [number, number]>, segmentStarts: readonly number[] = []) {
+  if (!points.length) return [];
+  return [...new Set([0, ...segmentStarts.filter((index) => Number.isInteger(index) && index >= 0 && index < points.length)])]
+    .sort((left, right) => left - right);
+}
+
+/** Append separate subpaths without inventing lines across digitization gaps. */
+export function appendAfmCurveTracePath(
+  context: Pick<CanvasRenderingContext2D, "moveTo" | "lineTo">,
+  points: ReadonlyArray<readonly [number, number]>,
+  segmentStarts: readonly number[] = [],
+) {
+  const starts = new Set(afmCurveSegmentStarts(points, segmentStarts));
+  points.forEach(([x, y], index) => starts.has(index) ? context.moveTo(x, y) : context.lineTo(x, y));
+}
 
 export function afmCurveFileStem(curve: AfmCurveRecord) {
   const identity = curve.context.ionicLiquid.name.value || curve.ionicLiquid || curve.id;
@@ -19,9 +38,11 @@ export function buildAfmCurveCsv(curve: AfmCurveRecord, dependencies: AfmCurveDe
     ["# IonicLink AFM force-curve export"],
     ["# curve_id", curve.id],
     ...metadata.map(([key, value]) => [`# ${key}`, value]),
+    ["# segment_starts_json", JSON.stringify(afmCurveSegmentStarts(curve.points, curve.segmentStarts))],
+    ["# segment_start_index_basis", "Zero-based numeric point-row offsets; do not connect separate segments"],
     ...(dependencies.length ? [["# property_dependencies_json", JSON.stringify(dependencies)]] : []),
     [],
-    [`separation_${curve.xUnit || "unknown"}`, `force_${curve.yUnit || "unknown"}`],
+    [`separation_${curve.xUnit || "unknown"}`, `${ordinateQuantity(curve.yUnit)}_${curve.yUnit || "unknown"}`],
     ...curve.points.map(([x, y]) => [x, y]),
   ];
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
@@ -41,7 +62,7 @@ export function buildAfmCurveJson(curve: AfmCurveRecord, dependencies: AfmCurveD
         pointCount: curve.pointCount,
         axes: {
           x: { quantity: "separation", unit: curve.xUnit },
-          y: { quantity: "force", unit: curve.yUnit },
+          y: { quantity: ordinateQuantity(curve.yUnit), unit: curve.yUnit },
         },
       },
       conditions: {
@@ -80,9 +101,11 @@ export function buildAfmCurveJson(curve: AfmCurveRecord, dependencies: AfmCurveD
       layering: curve.layering,
       digitization: curve.digitization,
       review: curve.review,
+      trust: curve.trust ?? null,
       source: curve.source,
       notes: curve.notes,
       propertyDependencies: dependencies,
+      segmentStarts: afmCurveSegmentStarts(curve.points, curve.segmentStarts),
       points: curve.points.map(([separation, force]) => ({ separation, force })),
     },
     null,
@@ -92,6 +115,9 @@ export function buildAfmCurveJson(curve: AfmCurveRecord, dependencies: AfmCurveD
 
 function exportMetadata(curve: AfmCurveRecord): Array<[string, string | number]> {
   const rows: Array<[string, string | number]> = [];
+  if (curve.trust) {
+    rows.push(["library_trust", curve.trust.status], ["trust_basis", curve.trust.basis], ["trust_confirmed_at", curve.trust.confirmedAt], ["trust_confirmed_by", curve.trust.confirmedBy]);
+  }
   addField(rows, "ionic_liquid", curve.context.ionicLiquid.name);
   addField(rows, "cation", curve.context.ionicLiquid.cation);
   addField(rows, "anion", curve.context.ionicLiquid.anion);

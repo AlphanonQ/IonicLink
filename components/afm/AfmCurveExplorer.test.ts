@@ -9,23 +9,24 @@ import { AfmCurveExplorer, curveBrowserTitle, curveDisplaySeries, hasVerifiedSou
 
 const html = renderToStaticMarkup(createElement(AfmCurveExplorer, { dataset: AFM_CURVE_DATASET }));
 assert.match(html, /Browsable curves/);
-assert.match(html, />164</);
-assert.match(html, /103 new \+ 61 legacy/);
+assert.match(html, new RegExp(`>${AFM_CURVE_DATASET.summary.totalCurves}<`));
+assert.ok(html.includes(`${AFM_CURVE_DATASET.summary.qualifiedNewCurves} new + ${AFM_CURVE_DATASET.summary.legacyCleanedCurves} legacy`));
+assert.match(html, /Trusted curves/);
 assert.match(html, /Metadata verified/);
 assert.match(html, /Model ready/);
 assert.match(html, />24</);
 assert.match(html, /Paper suggestions/);
 assert.match(html, /0 folders await review/);
-assert.match(html, /Fully metadata verified \(25\)/);
-assert.match(html, /All review states \(164\)/);
+assert.ok(html.includes(`Metadata checked (${AFM_CURVE_DATASET.summary.metadataCompleteCurves})`));
+assert.ok(html.includes(`All curves (${AFM_CURVE_DATASET.summary.totalCurves})`));
 assert.match(html, /Paper link suggested \(0\)/);
-assert.match(html, /Needs metadata review \(139\)/);
+assert.ok(html.includes(`Additional metadata (${AFM_CURVE_DATASET.summary.totalCurves - AFM_CURVE_DATASET.summary.metadataCompleteCurves})`));
 assert.match(html, /Manual \/ legacy source \(61\)/);
 assert.match(html, /Counts also respect collection, paper focus and search/);
 assert.match(html, /Ionic identity/);
-assert.match(html, />164</);
+assert.match(html, new RegExp(`>${AFM_CURVE_DATASET.summary.totalCurves}<`));
 assert.match(html, /Applied potential/);
-assert.match(html, />84</);
+assert.match(html, new RegExp(`>${AFM_CURVE_DATASET.summary.curvesWithPotential}<`));
 assert.match(html, /Direct capacitance: 0/);
 assert.match(html, /Related capacitance: 1/);
 assert.match(html, /Electric field: 0/);
@@ -43,7 +44,7 @@ assert.match(html, /Interface and measurement conditions/);
 assert.match(html, /data-testid="molecule-view-cation"/i);
 assert.match(html, /data-testid="molecule-view-anion"/i);
 assert.match(html, /data-ion-source="curated"/i);
-assert.match(html, /Review, acquisition and provenance details/);
+assert.match(html, /Technical details and source records/);
 assert.match(html, /c0cp02846k\.pdf/);
 assert.match(html, /9\/9 required fields present/);
 assert.match(html, /all required metadata fields are source-verified/i);
@@ -52,6 +53,8 @@ assert.match(html, /Not reported in reviewed paper/);
 assert.doesNotMatch(html, /predicted force curve/i);
 assert.match(html, /Cross-curve condition trends/);
 assert.match(html, /compatible conditions/);
+assert.doesNotMatch(withoutCollapsedDetails(html), /\d+%|Partial metadata|Partial digitization|Metadata pending/);
+assert.doesNotMatch(html, /% metadata/);
 
 const relatedCurve = AFM_CURVE_DATASET.curves.find((curve) => curve.id === "AFM-26-07-28-05-C002");
 assert.ok(relatedCurve);
@@ -120,5 +123,26 @@ assert.match(legacyHtml, /修改3\.csv/);
 assert.match(legacyHtml, /rows 2/);
 assert.doesNotMatch(legacyHtml, /Original paper curve and platform digitization/);
 assert.equal(hasVerifiedSourceComparison(legacyCurve), false);
+
+const trustedCurve = {
+  ...sourcePairedCurve,
+  trust: { status: "trusted" as const, basis: "user-confirmed" as const, confirmedAt: "2026-12-02T00:00:00.000Z", confirmedBy: "Project owner", note: "Confirmed for this project; original diagnostics retained." },
+};
+const trustedHtml = renderToStaticMarkup(createElement(AfmCurveExplorer, { dataset: { ...AFM_CURVE_DATASET, curves: [trustedCurve] } }));
+assert.match(trustedHtml, /data-testid="afm-trusted-badge"[^>]*>Trusted/);
+assert.match(trustedHtml, /Trusted curve/);
+assert.match(trustedHtml, /Trusted by the project owner on 2026-12-02/);
+assert.doesNotMatch(withoutCollapsedDetails(trustedHtml), /\d+%|Partial metadata|Partial digitization|Metadata pending/);
+assert.deepEqual(trustedCurve.digitization, sourcePairedCurve.digitization, "Presentation trust does not rewrite numerical completeness or model compatibility.");
+
+function withoutCollapsedDetails(markup: string) {
+  let depth = 0, cursor = 0, visible = "";
+  for (const match of markup.matchAll(/<\/?details\b[^>]*>/g)) {
+    if (depth === 0) visible += markup.slice(cursor, match.index);
+    depth += match[0].startsWith("</") ? -1 : 1;
+    cursor = match.index! + match[0].length;
+  }
+  return (visible + (depth === 0 ? markup.slice(cursor) : "")).replace(/<[^>]*>/g, " ");
+}
 
 console.log("AFM curve explorer tests passed");

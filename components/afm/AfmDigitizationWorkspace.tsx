@@ -1,7 +1,10 @@
 "use client";
 
+import { SCHOOL_SECTION_HEADER } from "../workspaceStyles";
+
 import { useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import type { AfmAutomaticAxisCalibration } from "@/lib/afm/axisCalibration";
+import { afmOrdinateLabel } from "@/lib/afm/axisCalibration";
 import { calibrateAfmPoints, type AfmDigitizationAnalysis, type AfmNormalizedPoint, type AfmPlotBox } from "@/lib/afm/digitizeCurve";
 import {
   AFM_DIGITIZATION_DRAFT_STORAGE_KEY,
@@ -53,7 +56,11 @@ interface DigitizationResponse {
   experimentalMetadata: AfmExperimentalMetadata;
   reviewRequired: boolean;
   note: string;
+  extractionSummary?: { returnedCandidateCount: number; rejectedCandidateCount: number; omittedPanelCount: number; autoCalibratedCount: number; relativeOnlyCount: number };
+  rejectedCandidates?: Array<{ id: string; page: number | null; figureLabel: string | null; panelLabel?: string | null; stage: string; reasons: string[] }>;
 }
+
+type ExtractionOutcome = Pick<DigitizationResponse, "extractionSummary" | "rejectedCandidates">;
 
 export interface AxisForm {
   xMin: string;
@@ -70,6 +77,7 @@ export function AfmDigitizationWorkspace() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failureOutcome, setFailureOutcome] = useState<ExtractionOutcome | null>(null);
   const [result, setResult] = useState<DigitizationResponse | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [curveLabel, setCurveLabel] = useState("");
@@ -104,6 +112,7 @@ export function AfmDigitizationWorkspace() {
     : "relative-pending";
 
   const analyseFile = async (file: File) => {
+    setFailureOutcome(null);
     if (!ACCEPTED_EXTENSIONS.test(file.name)) {
       setError("Choose a PDF, PNG, JPG, JPEG, or WebP file.");
       return;
@@ -124,7 +133,11 @@ export function AfmDigitizationWorkspace() {
       } catch {
         throw new Error(`The curve-recognition service returned an unreadable response (HTTP ${response.status}). Check the local Node.js runtime.`);
       }
-      if (!response.ok) throw new Error(payload.error || "Curve recognition failed.");
+      if (!response.ok) {
+        setFailureOutcome({ extractionSummary: payload.extractionSummary, rejectedCandidates: payload.rejectedCandidates });
+        throw new Error(payload.error || "Curve recognition failed.");
+      }
+      setFailureOutcome(null);
       setResult(payload);
       setSelectedId(payload.selectedCandidateId);
       const initialCandidate = payload.candidates.find((candidate) => candidate.id === payload.selectedCandidateId) ?? payload.candidates[0];
@@ -142,11 +155,11 @@ export function AfmDigitizationWorkspace() {
           persistDrafts(automaticDrafts);
           setSavedMessage(
             calibrationStatus === "physical-auto"
-              ? `${automaticDrafts.length} curve(s) were calibrated automatically and added to the AI review queue below. No per-curve axis entry is required.`
-              : `${automaticDrafts.length} curve(s) were retained in relative coordinates in the exception queue below; the original extraction has not been discarded.`,
+              ? `${automaticDrafts.length} curve(s) were calibrated automatically and saved locally. No per-curve axis entry is needed.`
+              : `${automaticDrafts.length} curve(s) were saved locally with relative coordinates. Physical axes are not available yet.`,
           );
         } catch {
-          setSavedMessage("Curves were recognized, but browser storage is full. Export JSON before clearing local review drafts.");
+          setSavedMessage("Curves were extracted, but browser storage is full. Export JSON to keep a copy.");
         }
       }
       if (payload.matchedPaper?.curveIds.length) {
@@ -171,8 +184,8 @@ export function AfmDigitizationWorkspace() {
     try {
       persistDrafts([draft]);
       setSavedMessage(automaticAxisActive
-        ? "This curve was updated in the AI review queue with automatically resolved physical axes; it is not labelled as human-verified."
-        : "This curve was saved to the AFM review queue; it is not promoted automatically to verified data.");
+        ? "Curve saved locally with automatically resolved physical axes."
+        : "Curve saved locally with your corrected axes.");
     } catch {
       setSavedMessage("The browser could not save this draft. Export a JSON backup first.");
     }
@@ -190,8 +203,8 @@ export function AfmDigitizationWorkspace() {
       persistDrafts(drafts);
       setSavedMessage(
         physicallyReady
-          ? `${drafts.length} curve(s) were updated in the review queue with ${automaticAxisActive ? "automatically resolved" : "manually corrected"} physical axes; metadata still requires review.`
-          : `${drafts.length} curve(s) were saved to the calibration review queue with relative pixel coordinates only.`,
+          ? `${drafts.length} curve(s) were saved locally with ${automaticAxisActive ? "automatically resolved" : "corrected"} physical axes.`
+          : `${drafts.length} curve(s) were saved locally with relative pixel coordinates.`,
       );
     } catch {
       setSavedMessage("Browser storage is insufficient for every panel. Export JSON or remove obsolete local review drafts.");
@@ -200,20 +213,20 @@ export function AfmDigitizationWorkspace() {
 
   return (
     <section className="panel overflow-hidden" data-testid="afm-digitization-workspace">
-      <div className="border-b border-ink-200 bg-gradient-to-r from-cyan-50/80 via-white to-brand-50/60 px-4 py-4 sm:px-6 sm:py-5">
+      <div className={`${SCHOOL_SECTION_HEADER} px-4 py-4 sm:px-6 sm:py-5`}>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-3xl">
-            <p className="label-eyebrow text-cyan-700">AFM curve digitization</p>
+            <p className="label-eyebrow text-brand-700">AFM curve digitization</p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight text-ink-950">Digitize curves from papers or figure images</h2>
             <p className="mt-1 text-sm leading-6 text-ink-600">
-              Upload a PDF or image. The platform locates figure pages, separates panels, extracts curves, and inherits physical axes and units when traceable evidence is available. Results enter the AI review queue automatically; manual controls are reserved for low-confidence exceptions.
+              Upload a PDF or image to extract curves, axes and experimental conditions. Results are saved locally and can be exported directly. Correction tools are available when needed.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-[11px] font-medium text-ink-600">
             <StageChip index="1" label="Upload" />
             <StageChip index="2" label="Source comparison" />
             <StageChip index="3" label="Axis calibration" />
-            <StageChip index="4" label="Review / export" />
+            <StageChip index="4" label="Save / export" />
           </div>
         </div>
       </div>
@@ -221,7 +234,7 @@ export function AfmDigitizationWorkspace() {
       <div className="p-4 sm:p-6">
         {!result ? (
           <div
-            className={`grid min-h-64 place-items-center rounded-2xl border-2 border-dashed px-5 py-10 text-center transition ${dragging ? "border-cyan-500 bg-cyan-50" : "border-ink-200 bg-ink-50/55 hover:border-cyan-300 hover:bg-cyan-50/40"}`}
+            className={`grid min-h-64 place-items-center rounded-xl border-2 border-dashed px-5 py-10 text-center transition ${dragging ? "border-[#00888a] bg-brand-50" : "border-[#00888a]/50 bg-[#f8fbfb] hover:border-[#00888a] hover:bg-brand-50"}`}
             onDragEnter={(event) => { event.preventDefault(); setDragging(true); }}
             onDragOver={(event) => event.preventDefault()}
             onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false); }}
@@ -232,19 +245,19 @@ export function AfmDigitizationWorkspace() {
             }}
           >
             <div>
-              <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-cyan-100 text-cyan-800"><UploadIcon /></div>
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-xl border border-[#dce0e4] bg-white text-[#00888a]"><UploadIcon /></div>
               <h3 className="mt-4 text-lg font-semibold text-ink-950">Drop in a paper or an AFM curve image</h3>
               <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-ink-600">PDF pages are screened for credible force–distance or force–separation figures before digitization. Images are analysed directly.</p>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => inputRef.current?.click()}
-                className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-ink-950 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-ink-800 focus:outline-none focus:ring-2 focus:ring-cyan-300 disabled:cursor-wait disabled:opacity-60"
+                className="btn-primary mt-5 disabled:cursor-wait disabled:opacity-60"
               >
                 {busy ? "Analysing figure pages and curves…" : "Choose PDF or image"}
               </button>
               <input ref={inputRef} type="file" aria-label="Upload PDF or image" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { chooseFiles(event.target.files); event.target.value = ""; }} />
-              <p className="mt-3 font-mono text-[10px] uppercase tracking-wide text-ink-400">PDF · PNG · JPG · WEBP · max 35 MB</p>
+              <p className="mt-3 text-xs text-ink-600">PDF · PNG · JPG · WEBP · max 35 MB</p>
             </div>
           </div>
         ) : selected ? (
@@ -283,13 +296,14 @@ export function AfmDigitizationWorkspace() {
                 ))}
                 {result.candidates.length > 1 && result.candidates.every((candidate) => candidate.panel) ? (
                   <button type="button" onClick={saveAllPanelDrafts} className="rounded-lg border border-brand-300 bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">
-                    Rewrite all {result.candidates.length} curves
+                    Save all {result.candidates.length} curves
                   </button>
                 ) : null}
                 <button type="button" onClick={() => { setResult(null); setError(null); }} className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-xs font-semibold text-ink-600 hover:bg-ink-50">Choose another file</button>
               </div>
             </div>
 
+            <ExtractionOutcomeSummary outcome={result} />
             <AfmSourceResultComparison candidate={selected} sourceName={result.sourceName} normalizedPoints={reviewedPoints} calibrated={calibrated} axes={axes} />
 
             {selected.panel ? <InheritedPanelContext panel={selected.panel} /> : null}
@@ -306,26 +320,23 @@ export function AfmDigitizationWorkspace() {
                   }}
                 />
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <QualityBadge quality={selected.analysis.quality} confidence={selected.analysis.confidence} />
-                  <span className="chip">axis {Math.round(selected.analysis.axisConfidence * 100)}%</span>
-                  <span className="chip">trace {Math.round(selected.analysis.traceConfidence * 100)}%</span>
                   <span className="chip">{reviewedPoints.length} sampled pixels</span>
                   {selected.analysis.traceColor ? <span className="chip"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ backgroundColor: selected.analysis.traceColor.hex }} />{selected.analysis.traceColor.hex}</span> : null}
                 </div>
-                {selected.analysis.warnings.length ? (
-                  <ul className="space-y-1 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs leading-5 text-amber-950">
-                    {selected.analysis.warnings.map((warning) => <li key={warning}>• {warning}</li>)}
-                  </ul>
-                ) : null}
+                <details className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-xs text-ink-600">
+                  <summary className="cursor-pointer font-semibold">Recognition technical details</summary>
+                  <div className="mt-3 flex flex-wrap items-center gap-2"><QualityBadge quality={selected.analysis.quality} confidence={selected.analysis.confidence} /><span className="chip">axis diagnostic {Math.round(selected.analysis.axisConfidence * 100)}%</span><span className="chip">trace diagnostic {Math.round(selected.analysis.traceConfidence * 100)}%</span></div>
+                  {selected.analysis.warnings.length ? <ul className="mt-3 space-y-1 leading-5">{selected.analysis.warnings.map((warning) => <li key={warning}>• {warning}</li>)}</ul> : null}
+                </details>
               </div>
 
-              <div className="space-y-4 rounded-2xl border border-ink-200 bg-ink-50/55 p-4 sm:p-5">
+              <div className="space-y-4 rounded-xl border border-[#dce0e4] bg-[#f8f9fa] p-4 sm:p-5">
                 <AutomaticAxisSummary calibration={selectedCalibration ?? result.axisCalibration} axes={axes} active={automaticAxisActive} />
                 <label className="block text-xs font-semibold text-ink-700">Curve name
                   <input value={curveLabel} onChange={(event) => setCurveLabel(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-ink-200 bg-white px-3 text-sm font-normal text-ink-900 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-100" />
                 </label>
                 <button type="button" onClick={() => setShowManualCorrection((value) => !value)} className="min-h-10 w-full rounded-lg border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-700 hover:border-cyan-300 hover:text-cyan-800">
-                  {showManualCorrection ? "Hide exception controls" : "Recognition issue? Open exception controls"}
+                  {showManualCorrection ? "Hide correction tools" : "Adjust axes or plot region"}
                 </button>
                 {showManualCorrection ? (
                   <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/55 p-3" data-testid="afm-axis-exception-editor">
@@ -340,7 +351,7 @@ export function AfmDigitizationWorkspace() {
                     </div>
                     <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-cyan-200 bg-white px-3 py-3 text-xs leading-5 text-ink-700">
                       <input type="checkbox" checked={reviewConfirmed} onChange={(event) => setReviewConfirmed(event.target.checked)} disabled={!calibrated} className="mt-0.5 h-4 w-4 rounded border-ink-300 text-cyan-600 focus:ring-cyan-300" />
-                      <span>I compared this manual correction with the source figure. The record remains <strong>Digitized from figure · pending metadata review</strong> and is not presented as verified data.</span>
+                      <span>Use these corrected axes and units for this curve.</span>
                     </label>
                   </div>
                 ) : null}
@@ -348,9 +359,9 @@ export function AfmDigitizationWorkspace() {
                   <button type="button" disabled={!downloadablePoints.length} onClick={() => downloadCsv(result, selected, curveLabel, axes, downloadablePoints, downloadableStatus)} className="min-h-10 rounded-lg border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40">Export CSV points</button>
                   <button type="button" disabled={!downloadablePoints.length} onClick={() => downloadJson(result, selected, curveLabel, axes, downloadablePoints, reviewedBox!, downloadableStatus)} className="min-h-10 rounded-lg border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40">Export JSON record</button>
                   <button type="button" disabled={!downloadablePoints.length} onClick={() => void downloadDigitizedPng(result, selected, curveLabel, axes, downloadablePoints, downloadableStatus)} className="min-h-10 rounded-lg border border-ink-200 bg-white px-3 text-xs font-semibold text-ink-800 hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-40">Export PNG chart</button>
-                  <button type="button" disabled={!exportReady} onClick={saveDraft} className="min-h-10 rounded-lg bg-cyan-700 px-3 text-xs font-semibold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-40">Update review draft</button>
+                  <button type="button" disabled={!exportReady} onClick={saveDraft} className="min-h-10 rounded-lg bg-cyan-700 px-3 text-xs font-semibold text-white hover:bg-cyan-800 disabled:cursor-not-allowed disabled:opacity-40">Save curve</button>
                 </div>
-                {!calibrated && downloadablePoints.length ? <p className="text-[10px] leading-4 text-amber-800">CSV, JSON, and PNG remain exportable for audit in explicitly labelled relative coordinates. Only physically calibrated curves can be promoted as model-ready data.</p> : null}
+                {!calibrated && downloadablePoints.length ? <p className="text-[10px] leading-4 text-ink-600">Exports currently use relative coordinates. Add physical axes only if you need force and separation values.</p> : null}
                 {savedMessage ? <p role="status" className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-900">{savedMessage} <a href="#afm-curve-browser" className="font-semibold underline underline-offset-2">View curves below</a></p> : null}
               </div>
             </div>
@@ -358,13 +369,28 @@ export function AfmDigitizationWorkspace() {
         ) : null}
 
         {error ? <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p> : null}
+        {error && failureOutcome ? <div className="mt-3"><ExtractionOutcomeSummary outcome={failureOutcome} /></div> : null}
       </div>
     </section>
   );
 }
 
 function StageChip({ index, label }: { index: string; label: string }) {
-  return <span className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white/80 px-2.5 py-1.5"><span className="grid h-4 w-4 place-items-center rounded-full bg-ink-900 font-mono text-[9px] text-white">{index}</span>{label}</span>;
+  return <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce0e4] bg-white px-2.5 py-1.5"><span className="grid h-5 w-5 place-items-center rounded-md bg-[#00888a] text-xs text-white">{index}</span>{label}</span>;
+}
+
+export function ExtractionOutcomeSummary({ outcome }: { outcome: ExtractionOutcome }) {
+  const summary = outcome.extractionSummary;
+  const rejected = outcome.rejectedCandidates ?? [];
+  if (!summary) return null;
+  // Intentionally excluded controls and duplicate crops remain in diagnostics,
+  // but they are not extraction failures that require the user to intervene.
+  const unresolved = summary.omittedPanelCount;
+  return <section className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-xs text-ink-600" data-testid="afm-extraction-outcome">
+    <p className="font-semibold text-ink-900">{summary.returnedCandidateCount} curve(s) extracted{unresolved ? ` · ${unresolved} panel(s) need attention` : ""}</p>
+    <p className="mt-1">{summary.autoCalibratedCount} with physical axes{summary.relativeOnlyCount ? ` · ${summary.relativeOnlyCount} with relative coordinates` : ""}</p>
+    {rejected.length ? <details className="mt-2"><summary className="cursor-pointer font-semibold">Extraction details</summary><ul className="mt-2 space-y-2">{rejected.map((item) => <li key={`${item.id}-${item.stage}`}><span className="font-medium">{item.figureLabel ? `Figure ${item.figureLabel}` : item.page ? `Page ${item.page}` : "Image"}{item.panelLabel ? ` · Panel ${item.panelLabel}` : ""}</span>: {item.reasons.join(" ")}</li>)}</ul></details> : null}
+  </section>;
 }
 
 export function InheritedPanelContext({ panel }: { panel: NonNullable<DigitizationCandidate["panel"]> }) {
@@ -372,27 +398,28 @@ export function InheritedPanelContext({ panel }: { panel: NonNullable<Digitizati
     { label: "Ionic liquid", condition: panel.conditions.ionicLiquid },
     { label: "Substrate", condition: panel.conditions.substrate },
     { label: "Electrode potential", condition: panel.conditions.electrodePotential },
+    ...(panel.conditions.temperatureK ? [{ label: "Temperature", condition: panel.conditions.temperatureK }] : []),
+    ...(panel.conditions.approachRateHz ? [{ label: "Approach rate", condition: panel.conditions.approachRateHz }] : []),
   ];
   return (
-    <section data-testid="afm-inferred-panel-context" className="rounded-2xl border border-amber-200 bg-amber-50/55 p-4 sm:p-5">
+    <section data-testid="afm-inferred-panel-context" className="rounded-2xl border border-cyan-200 bg-cyan-50/35 p-4 sm:p-5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="label-eyebrow text-amber-800">Inherited panel context</p>
+          <p className="label-eyebrow text-cyan-800">Panel conditions</p>
           <h3 className="mt-1 text-base font-semibold text-ink-950">Figure {panel.figureLabel} · Panel {panel.label}</h3>
-          <p className="mt-1 text-xs leading-5 text-ink-600">These conditions are inherited automatically from the caption, panel ranges, and row order. They remain inferred until reviewed.</p>
+          <p className="mt-1 text-xs leading-5 text-ink-600">Conditions matched from the figure caption and panel labels.</p>
         </div>
-        <span className="w-fit rounded-full border border-amber-300 bg-white px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-900">INFERRED · REVIEW REQUIRED</span>
+        <span className="w-fit rounded-full border border-cyan-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-cyan-900">Extracted</span>
       </div>
       <div className="mt-4 grid gap-3 md:grid-cols-3">
         {fields.map(({ label, condition }) => (
           <div key={label} className="rounded-xl border border-amber-100 bg-white px-3 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">{label}</p>
             <p className="mt-1 text-sm font-semibold text-ink-950">{formatInheritedValue(condition.value, condition.unit)}</p>
-            <p className="mt-1 font-mono text-[10px] text-amber-800">Inferred · {Math.round(condition.confidence * 100)}%</p>
-            <p className="mt-1 text-[10px] leading-4 text-ink-500">{condition.evidence}</p>
           </div>
         ))}
       </div>
+      <details className="mt-3 text-[10px] leading-5 text-ink-500"><summary className="cursor-pointer font-semibold">Condition matching details</summary><ul className="mt-2 space-y-1">{fields.map(({ label, condition }) => <li key={label}>{label}: {condition.evidence} Matching diagnostic: {Math.round(condition.confidence * 100)}%.</li>)}</ul></details>
     </section>
   );
 }
@@ -413,9 +440,9 @@ function ExtractedExperimentalMetadata({ metadata }: { metadata: AfmExperimental
         <div>
           <p className="label-eyebrow text-cyan-800">Automatically extracted experiment context</p>
           <h3 className="mt-1 text-base font-semibold text-ink-950">Ionic liquid, interface, probe, and external conditions</h3>
-          <p className="mt-1 text-xs leading-5 text-ink-600">Only values stated explicitly in the paper are populated. An empty field means “not reported,” never an assumed room-temperature or ambient value.</p>
+          <p className="mt-1 text-xs leading-5 text-ink-600">Conditions found in the article. Source evidence is available in each field’s details.</p>
         </div>
-        <span className="w-fit rounded-full border border-cyan-200 bg-white px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-cyan-900">AI extracted · evidence retained</span>
+        <span className="w-fit rounded-full border border-cyan-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-cyan-900">Extracted</span>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetadataListCard label="Ionic liquids" values={metadata.ionicLiquids} />
@@ -427,13 +454,13 @@ function ExtractedExperimentalMetadata({ metadata }: { metadata: AfmExperimental
 }
 
 function MetadataListCard({ label, values }: { label: string; values: AfmMetadataField<string>[] }) {
-  const value = values.length ? values.map((item) => item.value).filter(Boolean).join(" · ") : "Not reported";
+  const value = values.length ? values.map((item) => item.value).filter(Boolean).join(" · ") : "Not available";
   const evidence = values[0]?.evidence ?? "No explicit value was found in the article text.";
   return <MetadataCard label={label} value={value} status={values.length ? "extracted" : "not-reported"} evidence={evidence} />;
 }
 
 function MetadataFieldCard({ label, field }: { label: string; field: AfmMetadataField<unknown> }) {
-  const value = field.value === null ? "Not reported" : `${String(field.value)}${field.unit ? ` ${field.unit}` : ""}`;
+  const value = field.value === null ? "Not available" : `${String(field.value)}${field.unit ? ` ${field.unit}` : ""}`;
   return <MetadataCard label={label} value={value} status={field.status} evidence={field.evidence} />;
 }
 
@@ -442,15 +469,14 @@ function MetadataCard({ label, value, status, evidence }: { label: string; value
     <div className="rounded-xl border border-cyan-100 bg-white px-3 py-3">
       <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">{label}</p>
       <p className="mt-1 text-sm font-semibold text-ink-950">{value}</p>
-      <p className={`mt-1 font-mono text-[10px] uppercase ${status === "extracted" ? "text-brand-700" : "text-ink-400"}`}>{status}</p>
-      <p className="mt-1 line-clamp-3 text-[10px] leading-4 text-ink-500" title={evidence}>{evidence}</p>
+      <details className="mt-2 text-[10px] leading-4 text-ink-500"><summary className="cursor-pointer">Source details</summary><p className="mt-1">{status}: {evidence}</p></details>
     </div>
   );
 }
 
 function formatInheritedValue(value: string | number | null, unit: string | null) {
   if (value === null) return "Not resolved";
-  const formatted = typeof value === "number" && value > 0 ? `+${value}` : String(value);
+  const formatted = typeof value === "number" && value > 0 && unit === "V" ? `+${value}` : String(value);
   return unit ? `${formatted} ${unit}` : formatted;
 }
 
@@ -478,7 +504,7 @@ export function AfmSourceResultComparison({
 }) {
   return (
     <section data-testid="afm-source-result-comparison" className="overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-sm">
-      <div className="flex flex-col gap-2 border-b border-ink-200 bg-gradient-to-r from-slate-50 via-white to-cyan-50/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className={`${SCHOOL_SECTION_HEADER} flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5`}>
         <div>
           <p className="label-eyebrow text-cyan-700">Source vs digitized result</p>
           <h3 className="mt-1 text-base font-semibold text-ink-950">Original paper curve versus platform digitization</h3>
@@ -581,7 +607,7 @@ function ExtractedCurvePanel({ normalizedPoints, segmentStarts, calibrated, axes
               <text x={left - 8} y={top + 4} textAnchor="end" fontSize="10" fill="#64748b">{fmt(bounds.yMax)}</text>
             </> : <text x={left + 8} y={top + 16} fontSize="10" fontWeight="600" fill="#b45309">RELATIVE PIXEL SPACE · NOT PHYSICAL AXES</text>}
             <text x={left + width / 2} y="340" textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569">{calibrated ? `Separation (${axes.xUnit})` : "Relative horizontal position"}</text>
-            <text x="15" y={top + height / 2} transform={`rotate(-90 15 ${top + height / 2})`} textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569">{calibrated ? `Force (${axes.yUnit})` : "Relative vertical position"}</text>
+            <text x="15" y={top + height / 2} transform={`rotate(-90 15 ${top + height / 2})`} textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569">{calibrated ? `${afmOrdinateLabel(axes.yUnit)} (${axes.yUnit})` : "Relative vertical position"}</text>
           </svg>
         ) : <div className="text-center"><p className="text-sm font-semibold text-ink-700">No credible redrawable curve was found</p><p className="mt-1 text-xs text-ink-500">Choose another figure candidate or correct the plot region.</p></div>}
       </div>
@@ -671,16 +697,16 @@ function AutomaticAxisSummary({ calibration, axes, active }: { calibration: AfmA
     ? "Verified paper axes resolved by DOI"
     : calibration.method === "explicit-document-range"
       ? "Explicit axis range reported in the PDF"
-      : "Relative pixel-coordinate fallback";
+      : calibration.method === "figure-axis-ocr" ? "Printed tick labels" : "Relative coordinates";
   return (
     <div className={`rounded-xl border p-3 ${active ? "border-brand-200 bg-brand-50/70" : "border-amber-200 bg-amber-50/70"}`} data-testid="afm-automatic-axis-summary">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className={`label-eyebrow ${active ? "text-brand-700" : "text-amber-800"}`}>Automatic axis calibration</p>
-          <h3 className="mt-1 text-base font-semibold text-ink-950">{active ? "Physical axes resolved automatically" : "Curve retained; physical axes need exception handling"}</h3>
+          <h3 className="mt-1 text-base font-semibold text-ink-950">{active ? "Physical axes extracted" : "Relative coordinates available"}</h3>
         </div>
         <span className={`rounded-full border bg-white px-2.5 py-1 font-mono text-[10px] font-semibold uppercase ${active ? "border-brand-200 text-brand-800" : "border-amber-300 text-amber-900"}`}>
-          {active ? `AUTO · ${Math.round(calibration.confidence * 100)}%` : "RELATIVE · REVIEW"}
+          {active ? "Automatic" : "Relative"}
         </span>
       </div>
       {active ? (
@@ -688,14 +714,12 @@ function AutomaticAxisSummary({ calibration, axes, active }: { calibration: AfmA
           <AxisSummaryValue label="X range" value={`${axes.xMin} – ${axes.xMax} ${axes.xUnit}`} />
           <AxisSummaryValue label="Y range" value={`${axes.yMin} – ${axes.yMax} ${axes.yUnit}`} />
           <AxisSummaryValue label="Method" value={method} />
-          <AxisSummaryValue label="Data state" value="AI extracted · metadata review" />
+          <AxisSummaryValue label="Data state" value="Extracted" />
         </div>
       ) : (
-        <p className="mt-2 text-xs leading-5 text-amber-950">Unreliable ticks are never guessed as experimental values. The centreline is retained in relative coordinates without requiring the user to complete a form first.</p>
+        <p className="mt-2 text-xs leading-5 text-ink-700">The curve is available in relative coordinates. Physical units need additional axis information.</p>
       )}
-      <ul className="mt-2 space-y-1 text-[10px] leading-4 text-ink-500">
-        {calibration.evidence.map((evidence) => <li key={evidence}>• {evidence}</li>)}
-      </ul>
+      <details className="mt-2 text-[10px] leading-4 text-ink-500"><summary className="cursor-pointer font-semibold">Axis technical details</summary><p className="mt-2">Calibration diagnostic: {Math.round(calibration.confidence * 100)}%</p><ul className="mt-1 space-y-1">{calibration.evidence.map((evidence) => <li key={evidence}>• {evidence}</li>)}</ul></details>
     </div>
   );
 }
@@ -916,7 +940,7 @@ async function downloadDigitizedPng(
   context.save();
   context.translate(62, (margin.top + plotBottom) / 2);
   context.rotate(-Math.PI / 2);
-  context.fillText(physical ? `Force (${axes.yUnit.trim()})` : "Relative vertical position", 0, 0);
+  context.fillText(physical ? `${afmOrdinateLabel(axes.yUnit)} (${axes.yUnit.trim()})` : "Relative vertical position", 0, 0);
   context.restore();
   context.textAlign = "left";
   context.fillStyle = physical ? "#0f766e" : "#b45309";

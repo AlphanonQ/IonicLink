@@ -3,6 +3,7 @@
 import { useId } from "react";
 import { ConductivityDependenciesPanel, ConductivityPerformanceFigurePanel } from "./ConductivityFigureInsights";
 import { deriveConductivityDependencies } from "@/lib/conductivity/dependencies";
+import { conductivityCationStructureLabel } from "@/lib/conductivity/ionIdentity";
 import {
   conductivityCoreCompleteness,
   type ConductivityPerformanceFigure,
@@ -225,10 +226,11 @@ export function ConductivityCard({
 
   return (
     <article
-      className={`record-card-unified-text group relative grid overflow-hidden rounded-xl border bg-white transition duration-300 xl:grid-cols-[72px_minmax(0,1.18fr)_minmax(0,1.62fr)] ${
+      data-workspace-theme="school"
+      className={`record-card-unified-text group relative grid overflow-hidden rounded-xl border bg-white transition-colors xl:grid-cols-[72px_minmax(0,1.18fr)_minmax(0,1.62fr)] ${
         selected
           ? "border-brand-300 shadow-card ring-1 ring-brand-200"
-          : "border-ink-200/80 shadow-sm hover:-translate-y-px hover:border-brand-200 hover:shadow-card"
+          : "border-[#dce0e4] shadow-[0_2px_8px_rgba(24,39,48,0.025)] hover:border-brand-200"
       }`}
     >
       {selected && <span className="absolute inset-y-0 left-0 z-10 w-[3px] bg-brand-500" />}
@@ -248,6 +250,12 @@ export function ConductivityCard({
         <span className={`status-mini whitespace-nowrap ${record.status === "review" ? "status-mini-review" : "status-mini-official"}`}>
           {record.status === "official" ? "checked" : record.status}
         </span>
+        {record.extraction?.source === "source-evidence" && (
+          <span className="text-[9px] font-medium leading-tight text-brand-700" title="Measurement recovered directly from the uploaded paper; its source is linked below.">Source evidence</span>
+        )}
+        {record.flexible.some((item) => item.key === "Source evidence conflict") && (
+          <span className="text-[9px] font-medium leading-tight text-amber-800" title="An extracted value differs from an explicit paper value. Check Reported conditions for the comparison.">Source conflict</span>
+        )}
       </div>
 
       {/* ── compact identity + cell column ── */}
@@ -255,7 +263,7 @@ export function ConductivityCard({
       <section data-testid="ionic-liquid-panel" className="flex min-w-0 flex-col gap-2 px-3 py-3">
         <span className="label-eyebrow">Ionic liquid</span>
         <div data-testid="ion-row" className="grid min-w-0 grid-cols-2 gap-2">
-          <ConductivityIonCard kind="cation" rawLabel={il.cation || "—"} smiles={il.cationSmiles} units={units} />
+          <ConductivityIonCard kind="cation" rawLabel={il.cation || "—"} structureLabel={conductivityCationStructureLabel(il.cation, il.anion, record.paper.doi)} smiles={il.cationSmiles} units={units} />
           <ConductivityIonCard kind="anion" rawLabel={il.anion || "—"} smiles={il.anionSmiles} units={units} />
         </div>
       </section>
@@ -390,18 +398,21 @@ export function ConductivityCard({
 function ConductivityIonCard({
   kind,
   rawLabel,
+  structureLabel,
   smiles,
   units,
 }: {
   kind: IonKind;
   rawLabel: string;
+  structureLabel?: string;
   smiles?: string;
   units: UnitMode;
 }) {
   const isCation = kind === "cation";
-  const resolved = resolveIonStructure(rawLabel, kind);
+  const identityLabel = structureLabel?.trim() || rawLabel;
+  const resolved = resolveIonStructure(identityLabel, kind);
   const resolvedSmiles = resolved?.smiles || smiles?.trim();
-  const descriptor = describeIon(rawLabel, kind);
+  const descriptor = describeIon(identityLabel, kind);
   return (
     <div
       data-testid={`ion-card-${kind}`}
@@ -412,7 +423,7 @@ function ConductivityIonCard({
       <IonPill kind={kind} label={isCation ? "Cation" : "Anion"} value={rawLabel} units={units} chargePosition="end" embedded />
       <MoleculeView
         smiles={smiles}
-        ionLabel={rawLabel}
+        ionLabel={identityLabel}
         kind={kind}
         label={isCation ? "Cation" : "Anion"}
         width={isCation ? 236 : 320}

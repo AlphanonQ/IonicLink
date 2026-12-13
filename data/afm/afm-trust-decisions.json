@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 1,
+  "decisions": [
+    {
+      "curveId": "legacy-027",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-3423905e9aaa59c8",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "legacy-028",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-0a3b8043676a43cd",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "legacy-029",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-64cb69ad87684ccb",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "legacy-030",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-352e9351d4393543",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "legacy-031",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-40847c7a5be2a110",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-NATURE-2017-F1-A",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-31587a6a4e06215e",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-NATURE-2017-F1-B",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-78401609339bba2f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-NATURE-2017-F1-C",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-f99b766dc5ec4065",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-IJMS-2021-F6-A",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-1df0ea367e261b28",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-IJMS-2021-F6-B",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-79a19cdd5ec461b9",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-AUTO-IJMS-2021-F6-C",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-ea49dd98a4fc78d2",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-RSC-FIG2G-BLACK",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-59afd0eeef52c832",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-RSC-FIG2G-RED",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-b058bafbd207c273",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-RSC-FIG4F-BLACK",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-2653fe59284bdcc5",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-RSC-FIG4F-RED",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-a38388877e53e72f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-ACS-F7A-MIXTURE",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-7b24023b3ee9ecf7",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261127-ACS-F7B-MIXTURE",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-59cc77906a6e6a24",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3E",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-afac7b338423569f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3A",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-6246aa39ddc9759d",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3C",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-fbb9eacfc9a249d3",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3B",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-7600a641fc418e17",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3D",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-9f30ae85c15aeaf3",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261201-EAN-F3F",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-7757d0c7f1b50cb7",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-A",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-d0bff02018de9816",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-B",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-18a45f0187c91071",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-C",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-a4a7be1345c8713f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-D",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-081dee473c5fcb0f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-E",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-9a8ffc684c8e6660",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-F",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-e01ac702bbbb2624",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-G",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-23c1fa2136ebf01d",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-H",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-aa374b2c860d855a",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-I",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-ef69b393869a7109",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-J",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-9ffba25042e95296",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-K",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-913e6fbe37851c0e",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-L",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-ee07a56da5717a29",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-M",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-b5b572e4171fee46",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-N",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-7c33218bd61d2e83",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-O",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-5193f4bb771e3713",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-P",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-3eb809756f2f76cb",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-Q",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-1d6278f5d83fd82f",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-R",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-457b075ac7eaa4c4",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-S",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-7581e1fee48c92f8",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-LIG4-F1-T",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-20b962148371b3ac",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-ACS-F7A-GREEN",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-ce1841bf2c609499",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-ACS-F7B-GREEN",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-e7108ea04a017844",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-STEEL-F2-C",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-dbda7d09de14f5a7",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    },
+    {
+      "curveId": "AFM-REVIEW-20261202-STEEL-F2-D",
+      "status": "trusted",
+      "basis": "user-confirmed",
+      "confirmedAt": "2026-12-02T11:53:49.913Z",
+      "confirmedBy": "project-owner",
+      "coordinateFingerprint": "afm-v1-a40853fb230873ed",
+      "note": "The project owner explicitly accepted the existing assisted/imported curve for library use. Original source, coordinates, units, metadata coverage and extraction diagnostics are retained separately."
+    }
+  ]
+}

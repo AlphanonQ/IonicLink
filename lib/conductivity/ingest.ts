@@ -2,6 +2,7 @@ import type { FlexibleField, ProvenanceMap } from "../schema";
 import { parseQuantity, type Quantity } from "../units";
 import { resolveIonSmiles } from "../ionStructures";
 import { promoteElectrodeFields } from "./electrodes";
+import { conductivityCationStructureLabel } from "./ionIdentity";
 import type {
   ConductivityDraft,
   ConductivityExtended,
@@ -104,7 +105,7 @@ export function ingest(f: ConductivityExtractedFields): ConductivityDraft {
       ionicLiquid: {
         cation,
         anion,
-        cationSmiles: resolveIonSmiles(cation, "cation") || f.cationSmiles?.trim() || undefined,
+        cationSmiles: resolveIonSmiles(conductivityCationStructureLabel(cation, anion, f.paper.doi), "cation") || f.cationSmiles?.trim() || undefined,
         anionSmiles: resolveIonSmiles(anion, "anion") || f.anionSmiles?.trim() || undefined,
       },
       surface: (f.surface ?? "").trim(),

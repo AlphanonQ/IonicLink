@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { getOpenAICompatibleConfig, isKimiK3Model, readToolCompletion } from "../llmProvider";
 import type {
   ConductivityCurveKeyPoint,
   ConductivityDraft,
@@ -124,15 +125,9 @@ const VISION_TOOL = {
   required: ["panels"],
 } as const;
 
-function openAIConfig(): { apiKey: string; baseURL: string } | null {
-  const apiKey = process.env.OPENAI_API_KEY || process.env.openai_api_key;
-  const baseURL = process.env.OPENAI_BASE_URL || process.env.openai_base_url;
-  return apiKey && baseURL ? { apiKey, baseURL: baseURL.replace(/\/+$/, "") } : null;
-}
-
 function hasVisionProvider(): boolean {
   return process.env.CONDUCTIVITY_FIGURE_VISION !== "off"
-    && Boolean(openAIConfig() || process.env.ANTHROPIC_API_KEY);
+    && Boolean(getOpenAICompatibleConfig() || process.env.ANTHROPIC_API_KEY);
 }
 
 function clamp01(value: number): number {
@@ -223,7 +218,7 @@ function normalizeVisionResult(raw: unknown): VisionResult {
   return { panels, dependencies };
 }
 
-async function analyseWithVision(
+export async function analyseWithVision(
   png: Uint8Array,
   figure: ConductivityPerformanceFigure,
   recordHints: string[],
@@ -248,21 +243,21 @@ Rules:
 4. In multi-series plots, assign the exact legend text in seriesLabel. Do not mix series.
 5. Return panel boxes relative to this supplied image (x,y,w,h in 0–1). Exclude microscopy, photographs, and unrelated schematics. An equivalent circuit is context, not a curve panel.
 6. A single graph uses label MAIN. Preserve printed multi-panel labels. Crop the actual plot WITH axes, units and legend; exclude surrounding prose and the original caption.
-7. Write interpretation as one concise Chinese scientific annotation for each reading, grounded in the supplied paper context. Do not paste the caption. Preserve evidence separately. CV/LSV: distinguish scan limits from electrochemical stability thresholds, give the onset criterion and reference electrode if available. EIS: distinguish fitted Rct, high-frequency intercept Rs, and diffusion-related slopes; a Nyquist maximum is not Rct. Conductivity: retain temperature/composition, and the exact transformed axes for fitted slopes (ln vs log10, 1/T vs 1000/T); do not invent activation energies. Never estimate a slope without readable axes and units.
+7. Write interpretation as one concise English scientific annotation for each reading, grounded in the supplied paper context. Do not paste the caption. Preserve evidence separately. CV/LSV: distinguish scan limits from electrochemical stability thresholds, give the onset criterion and reference electrode if available. EIS: distinguish fitted Rct, high-frequency intercept Rs, and diffusion-related slopes; a Nyquist maximum is not Rct. Conductivity: retain temperature/composition, and the exact transformed axes for fitted slopes (ln vs log10, 1/T vs 1000/T); do not invent activation energies. Never estimate a slope without readable axes and units.
 8. Return only panels relevant to the specified property and sample. A peak or intercept is optional unless it is scientifically useful and readable; missing data must remain missing.
 9. A dependency needs at least two observations with physical units and matched series/conditions. X may be temperature, scan rate, potential, concentration, water content, cycle, frequency, ionic-liquid identity or electrode. Describe association only, never causation. Do not turn a multi-factor comparison into a clean one-variable dependence. For CV, distinguish peak-current scaling, peak-potential shift and onset/window. For EIS, keep frequency/potential and fitted-circuit context.`;
   const model = process.env.FIGURE_ANALYSIS_MODEL || process.env.EXTRACT_MODEL || "claude-sonnet-4-6";
   const base64 = Buffer.from(png).toString("base64");
-  const config = openAIConfig();
+  const config = getOpenAICompatibleConfig();
   if (config) {
+    const kimiK3 = isKimiK3Model(model);
     const response = await fetch(`${config.baseURL}/chat/completions`, {
       method: "POST",
       signal: AbortSignal.timeout(90000),
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify({
         model,
-        temperature: 0,
-        max_tokens: 5000,
+        ...(kimiK3 ? { max_completion_tokens: 16384, stream: true } : { temperature: 0, max_tokens: 5000 }),
         messages: [{
           role: "user",
           content: [
@@ -271,13 +266,14 @@ Rules:
           ],
         }],
         tools: [{ type: "function", function: { name: "submit_curve_landmarks", description: "Submit sparse graph landmarks and panel crops.", parameters: VISION_TOOL } }],
-        tool_choice: { type: "function", function: { name: "submit_curve_landmarks" } },
+        tool_choice: kimiK3 ? "required" : { type: "function", function: { name: "submit_curve_landmarks" } },
       }),
     });
     if (!response.ok) throw new Error(`Figure vision request failed (${response.status}).`);
-    const data = await response.json() as { choices?: Array<{ message?: { tool_calls?: Array<{ function?: { arguments?: string } }> } }> };
-    const args = data.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-    return normalizeVisionResult(args ? JSON.parse(args) : null);
+    const completion = await readToolCompletion(response);
+    if (completion.finishReason === "length") throw new Error("Figure analysis response was truncated; no image estimates were accepted.");
+    if (!completion.args) throw new Error("Figure analysis returned no structured landmarks.");
+    return normalizeVisionResult(JSON.parse(completion.args));
   }
 
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });

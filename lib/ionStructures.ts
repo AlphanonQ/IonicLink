@@ -24,8 +24,12 @@ const CURATED_CATIONS: CuratedIon[] = [
   imidazolium(6, "1-hexyl-3-methylimidazolium", ["[HMIM]", "[C6MIM]"]),
   imidazolium(8, "1-octyl-3-methylimidazolium", ["[OMIM]", "[C8MIM]"]),
   pyrrolidinium(2, "1-ethyl-1-methylpyrrolidinium", ["[PYR12]", "[Pyr1,2]", "[Py1,2]"]),
-  pyrrolidinium(3, "1-propyl-1-methylpyrrolidinium", ["[PYR13]", "[Pyr1,3]", "[Py1,3]"]),
-  pyrrolidinium(4, "1-butyl-1-methylpyrrolidinium", ["[BMPyr]", "[PYR14]", "[Pyr1,4]", "[Py1,4]"]),
+  // C3C1pyrr: Hwang et al., J. Electrochem. Soc. 168 (2021) 030508,
+  // PDF p.2 defines N-methyl-N-propylpyrrolidinium explicitly.
+  pyrrolidinium(3, "1-propyl-1-methylpyrrolidinium", ["[PYR13]", "[Pyr1,3]", "[Py1,3]", "[C3C1pyrr]", "N-methyl-N-propylpyrrolidinium"]),
+  // C4 mpyrr: Ueda et al., source S235234092100860X, PDF p.4 defines
+  // N-butyl-N-methylpyrrolidinium. Bare BMP remains deliberately ambiguous.
+  pyrrolidinium(4, "1-butyl-1-methylpyrrolidinium", ["[BMPyr]", "[PYR14]", "[Pyr1,4]", "[Py1,4]", "[C4 mpyrr]", "N-butyl-N-methylpyrrolidinium"]),
   cation("CC[NH3+]", "ethylammonium", "ammonium", ["[EA]", "[EtNH3]", "EtNH3+", "ethylammonium"]),
   cation("CCC[NH3+]", "propylammonium", "ammonium", ["[PA]", "[PAN]"]),
   cation("OCC[NH3+]", "ethanolammonium", "hydroxyalkyl ammonium", ["[EtA]"]),
@@ -58,9 +62,10 @@ const CURATED_ANIONS: CuratedIon[] = [
     "[N-](S(=O)(=O)C(F)(F)F)S(=O)(=O)C(F)(F)F",
     "bis(trifluoromethylsulfonyl)imide",
     "sulfonylimide",
-    ["[NTf2]", "[Tf2N]", "[TFSI]", "bis(trifluoromethylsulfonyl)imide"]
+    ["[NTf2]", "[Tf2N]", "[TFSI]", "[TFSA]", "bis(trifluoromethylsulfonyl)imide", "bis(trifluoromethylsulfonyl)amide"]
   ),
-  anion("[N-](S(=O)(=O)F)S(=O)(=O)F", "bis(fluorosulfonyl)imide", "sulfonylimide", ["[FSI]", "[NFSI]"]),
+  // FSA is the source's amide synonym of FSI, not a different fluorinated ion.
+  anion("[N-](S(=O)(=O)F)S(=O)(=O)F", "bis(fluorosulfonyl)imide", "sulfonylimide", ["[FSI]", "[NFSI]", "[FSA]", "bis(fluorosulfonyl)amide"]),
   anion("C(F)(F)(F)S(=O)(=O)[O-]", "triflate", "sulfonate", ["[OTf]", "[TfO]", "[CF3SO3]", "triflate"]),
   anion("[N-](C#N)C#N", "dicyanamide", "cyanamide", ["[DCA]", "[N(CN)2]", "dicyanamide"]),
   anion("[S-]C#N", "thiocyanate", "pseudohalide", ["[SCN]", "thiocyanate"]),

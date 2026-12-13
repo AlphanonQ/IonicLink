@@ -49,6 +49,12 @@ const fields: ConductivityExtractedFields = {
 
 const draft = ingest(fields);
 
+const bmp = { paper: { title: "Reported BMP/DCA", doi: "https://doi.org/10.1016/j.jelechem.2022.116768" }, cation: "[BMP]", anion: "[DCA]" };
+assert.equal(ingest(bmp).core.ionicLiquid.cation, "[BMP]", "the paper's shorthand is preserved");
+assert.equal(ingest(bmp).core.ionicLiquid.cationSmiles, "CCCC[N+]1(C)CCCC1");
+assert.equal(ingest({ ...bmp, paper: { title: "Unrelated BMP" } }).core.ionicLiquid.cationSmiles, undefined);
+assert.equal(ingest({ ...bmp, anion: "[TFSI]" }).core.ionicLiquid.cationSmiles, undefined);
+
 // core layer — standardized
 assert.equal(draft.core.surface, "Pt");
 assert.equal(draft.core.ionicLiquid.cation, "[EMIM]");

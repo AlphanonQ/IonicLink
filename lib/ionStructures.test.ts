@@ -14,6 +14,13 @@ assert.equal(resolveIonStructure("[C2C1Im]", "cation")?.smiles, "CCn1cc[n+](C)c1
 assert.equal(resolveIonStructure("[C4C1Im]", "cation")?.smiles, "CCCCn1cc[n+](C)c1");
 assert.equal(resolveIonStructure("[C6 C1 im]", "cation")?.smiles, "CCCCCCn1cc[n+](C)c1");
 assert.equal(resolveIonStructure("[Py1,4]", "cation")?.label, "[Pyr1,4]");
+for (const alias of ["[C3C1pyrr]", "[C₃C₁pyrr]", "C3C1pyrr+", "N-methyl-N-propylpyrrolidinium"]) {
+  assert.equal(resolveIonStructure(alias, "cation")?.smiles, resolveIonStructure("[Pyr1,3]", "cation")?.smiles, alias);
+}
+for (const alias of ["[C4 mpyrr]", "[C4mpyrr]", "[C₄ mpyrr]", "N-butyl-N-methylpyrrolidinium"]) {
+  assert.equal(resolveIonStructure(alias, "cation")?.smiles, resolveIonStructure("[Pyr1,4]", "cation")?.smiles, alias);
+}
+assert.equal(resolveIonStructure("[BMP]", "cation"), null, "a bare ambiguous acronym needs a source definition, not a global guess");
 assert.equal(resolveIonStructure("[EA]", "cation")?.smiles, "CC[NH3+]");
 assert.equal(resolveIonStructure("[EtNH3]", "cation")?.smiles, "CC[NH3+]");
 assert.equal(resolveIonStructure("EtNH₃⁺", "cation")?.smiles, "CC[NH3+]");
@@ -44,6 +51,14 @@ assert.equal(
   resolveIonStructure("bis(trifluoromethylsulfonyl)imide", "anion")?.smiles,
   "[N-](S(=O)(=O)C(F)(F)F)S(=O)(=O)C(F)(F)F"
 );
+for (const alias of ["[FSA]", "FSA-", "bis(fluorosulfonyl)amide"]) {
+  assert.equal(resolveIonStructure(alias, "anion")?.smiles, resolveIonStructure("[FSI]", "anion")?.smiles, alias);
+}
+for (const alias of ["[TFSA]", "TFSA-", "bis(trifluoromethylsulfonyl)amide"]) {
+  assert.equal(resolveIonStructure(alias, "anion")?.smiles, resolveIonStructure("[TFSI]", "anion")?.smiles, alias);
+}
+assert.equal(resolveIonStructure("[sTFSI]", "anion"), null, "the novel sTFSI ion must never inherit the TFSI structure");
+assert.equal(resolveIonStructure("[PF6]/[NTf2]", "anion"), null, "a multi-species label is not a single molecular structure");
 assert.equal(
   resolveIonStructure("[FAP]", "anion")?.smiles,
   "C(C(F)(F)[P-](C(C(F)(F)F)(F)F)(C(C(F)(F)F)(F)F)(F)(F)F)(F)(F)F"

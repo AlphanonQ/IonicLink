@@ -5,6 +5,8 @@ import redigitizedSeries from "@/data/afm/afm-redigitized-series.json";
 import autoImportedSeries from "@/data/afm/afm-auto-imported-series.json";
 import legacySourceAudit from "@/data/afm/legacy-afm-source-audit.json";
 import paperCandidates from "@/data/afm/afm-paper-candidates.json";
+import trustDecisions from "@/data/afm/afm-trust-decisions.json";
+import { resolveAfmCurveTrust, type AfmCurveTrust, type AfmTrustDecision } from "./trust";
 import {
   curatedField,
   isFieldPresent,
@@ -52,6 +54,11 @@ export interface AfmCurveSource {
   pdfFile: string | null;
   pdfPath: string | null;
   doi: string | null;
+  /** Page-relative provenance crop; unlike imageCrop, never applied to the cached panel image. */
+  pdfPageCrop?: { left: number; top: number; right: number; bottom: number } | null;
+  pdfSha256?: string | null;
+  sourceUrl?: string | null;
+  recognitionMethod?: string | null;
   rawRowNumbers?: number[];
   rawReplicateCount?: number;
   figure?: {
@@ -122,6 +129,7 @@ export interface AfmCurveReview {
 }
 
 export interface AfmCurveRecord extends AfmCurveSnapshotRecord {
+  trust?: AfmCurveTrust;
   context: InterfacialExperimentContext;
   acquisition: AfmAcquisitionContext;
   layering: AfmLayeringContext;
@@ -137,6 +145,7 @@ export interface AfmCurveDataset {
   scope: string;
   summary: {
     totalCurves: number;
+    trustedCurves: number;
     qualifiedNewCurves: number;
     legacyCleanedCurves: number;
     sourceVerifiedCurves: number;
@@ -173,13 +182,13 @@ type SnapshotDataset = Omit<AfmCurveDataset, "schemaVersion" | "curationSchemaVe
 type VerifiedProfile = {
   paperFile: string;
   substrate: string;
-  probeMaterial: string;
+  probeMaterial: string | null;
   surfaceState: string;
   technique: string;
-  instrument: string;
+  instrument: string | null;
   scanRateHz: number | string | null;
-  scanSizeNm: number | string;
-  springConstantNPerM: number | string;
+  scanSizeNm: number | string | null;
+  springConstantNPerM: number | string | null;
   separationUnit: string;
   forceUnit: string;
   curveBranch: string;
@@ -187,6 +196,8 @@ type VerifiedProfile = {
   axisLocator: string;
   atmosphere?: string;
   waterContent?: string;
+  /** An inaccessible supplement or unresolved source field is not a confirmed absence. */
+  pendingReviewFields?: string[];
 };
 
 type CurveOverride = {
@@ -271,7 +282,7 @@ type AfmFigureLink = {
   potentialReference: string;
   xUnit: string;
   yUnit: string;
-  imageCrop?: { left: number; top: number; right: number; bottom: number };
+  imageCrop?: { left: number; top: number; right: number; bottom: number } | null;
   status: "verified";
 };
 
@@ -359,6 +370,7 @@ export const AFM_CURVE_DATASET: AfmCurveDataset = {
   summary: {
     ...rawDataset.summary,
     totalCurves: curves.length,
+    trustedCurves: curves.filter((curve) => curve.trust?.status === "trusted").length,
     qualifiedNewCurves: curves.filter((curve) => curve.collection === "qualified-new").length,
     legacyCleanedCurves: curves.filter((curve) => curve.collection === "legacy-cleaned").length,
     sourceVerifiedCurves: curves.filter((curve) => curve.status === "source-verified").length,
@@ -435,9 +447,9 @@ function enrichCurve(raw: AfmCurveSnapshotRecord): AfmCurveRecord {
         status: "verified",
         requiresReview: false,
         confidence: 1,
-        mappingRule: "human-confirmed-pdf-figure-workbook-order",
+        mappingRule: autoImported ? "source-reviewed-pdf-figure" : "human-confirmed-pdf-figure-workbook-order",
         titleTokenOverlap: mappedCandidate?.titleTokenOverlap ?? 0,
-        reasons: ["The source PDF, cropped figures and workbook curve order were confirmed together."],
+        reasons: [autoImported ? raw.notes : "The source PDF, cropped figures and workbook curve order were confirmed together."],
         candidate: {
           pdfFile: figureLink.pdfFile,
           pdfPath: figureLink.pdfPath,
@@ -540,11 +552,7 @@ function enrichCurve(raw: AfmCurveSnapshotRecord): AfmCurveRecord {
         confidence: profile || figureSystem || verifiedSystem ? 1 : null,
         evidence: paperEvidence ? [paperEvidence] : (figureSystem || verifiedSystem) && figureEvidence ? [figureEvidence] : [],
       }),
-      probeMaterial: curatedField(profile?.probeMaterial ?? null, {
-        status: profile ? "verified" : "unreviewed",
-        confidence: profile ? 1 : null,
-        evidence: paperEvidence ? [paperEvidence] : [],
-      }),
+      probeMaterial: buildAfmProbeMaterialField(profile?.probeMaterial ?? null, Boolean(profile), paperEvidence ? [paperEvidence] : []),
       surfaceState: curatedField(profile?.surfaceState ?? null, {
         status: profile ? "verified" : "unreviewed",
         confidence: profile ? 1 : null,
@@ -655,6 +663,26 @@ function enrichCurve(raw: AfmCurveSnapshotRecord): AfmCurveRecord {
     }),
   };
 
+  // A linked paper does not resolve metadata whose evidence has not been read.
+  // In particular, do not turn an inaccessible ESI into verified absence.
+  const pendingFields: Record<string, CuratedField<unknown>> = {
+    probeMaterial: context.interface.probeMaterial,
+    temperature: context.thermodynamics.temperature,
+    atmosphere: context.thermodynamics.atmosphere,
+    waterContent: context.thermodynamics.waterContent,
+    instrument: acquisition.instrument,
+    scanRate: acquisition.scanRate,
+    scanSize: acquisition.scanSize,
+    springConstant: acquisition.springConstant,
+  };
+  for (const fieldName of profile?.pendingReviewFields ?? []) {
+    const field = pendingFields[fieldName];
+    if (!field) continue;
+    field.status = "unreviewed";
+    field.confidence = null;
+    field.evidence = field.evidence.map((item) => ({ ...item, note: "This field remains unresolved; the required source evidence or supplement has not been checked." }));
+  }
+
   const layerPositions = override?.layerPositionsNm ?? null;
   const layerStatus = layerPositions ? "verified" : "unreviewed";
   const layerConfidence = layerPositions ? 1 : null;
@@ -705,6 +733,7 @@ function enrichCurve(raw: AfmCurveSnapshotRecord): AfmCurveRecord {
     temperatureK: context.thermodynamics.temperature.value,
     xUnit: acquisition.separationUnit.value ?? "unverified",
     yUnit: acquisition.forceUnit.value ?? "unverified",
+    trust: resolveAfmCurveTrust({ ...reviewedRaw, source, xUnit: acquisition.separationUnit.value ?? "unverified", yUnit: acquisition.forceUnit.value ?? "unverified" }, trustDecisions.decisions as AfmTrustDecision[]),
     context,
     acquisition,
     layering,
@@ -793,6 +822,16 @@ function evidence(
   return { sourceKind, sourceFile, locator, note };
 }
 
+export function buildAfmProbeMaterialField(material: string | null, sourceReviewed: boolean, fieldEvidence: FieldEvidence[] = []): CuratedField<string> {
+  return curatedField(material, {
+    status: sourceReviewed ? (material === null ? "not-reported" : "verified") : "unreviewed",
+    confidence: sourceReviewed ? 1 : null,
+    evidence: sourceReviewed && material === null
+      ? fieldEvidence.map((item) => ({ ...item, note: "The source methods were checked; probe material was not reported." }))
+      : fieldEvidence,
+  });
+}
+
 function formatTemperatureC(value: number | null) {
   return value == null ? "temperature pending" : `${Number(value.toFixed(2))} °C`;
 }
@@ -826,6 +865,7 @@ export function validateAfmCurveDataset(dataset: AfmCurveDataset = AFM_CURVE_DAT
 
   const summaryChecks: Array<[string, number, number]> = [
     ["totalCurves", dataset.summary.totalCurves, dataset.curves.length],
+    ["trustedCurves", dataset.summary.trustedCurves, dataset.curves.filter((curve) => curve.trust?.status === "trusted").length],
     ["qualifiedNewCurves", dataset.summary.qualifiedNewCurves, dataset.curves.filter((curve) => curve.collection === "qualified-new").length],
     ["legacyCleanedCurves", dataset.summary.legacyCleanedCurves, dataset.curves.filter((curve) => curve.collection === "legacy-cleaned").length],
     ["sourceVerifiedCurves", dataset.summary.sourceVerifiedCurves, dataset.curves.filter((curve) => curve.status === "source-verified").length],

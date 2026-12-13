@@ -5,16 +5,19 @@ import { useEffect, useMemo, useState } from "react";
 import { MoleculeView } from "@/components/MoleculeView";
 import type { AfmCurveDataset, AfmCurveRecord } from "@/lib/afm/afmCurves";
 import { AFM_DIGITIZATION_DRAFT_STORAGE_KEY, afmDraftToCurveRecord, parseStoredAfmDrafts } from "@/lib/afm/digitizationDraft";
-import { afmCurveFileStem, buildAfmCurveCsv, buildAfmCurveJson, type AfmExportFormat } from "@/lib/afm/exportCurve";
+import { afmCurveFileStem, appendAfmCurveTracePath, buildAfmCurveCsv, buildAfmCurveJson, type AfmExportFormat } from "@/lib/afm/exportCurve";
 import type { CuratedField, FieldReviewStatus } from "@/lib/afm/interfacialExperiment";
 import { resolveIonStructure } from "@/lib/ionStructures";
 import { deriveAfmCurveDependencies, type AfmCurveDependency } from "@/lib/afm/curveDependencies";
+import { SCHOOL_SECTION_HEADER } from "../workspaceStyles";
+import { afmOrdinateLabel } from "@/lib/afm/axisCalibration";
 
 type CollectionFilter = "all" | "qualified-new" | "legacy-cleaned";
-type ReviewFilter = "all" | "verified" | "paper-suggested" | "needs-review" | "legacy-import";
+type ReviewFilter = "all" | "trusted" | "verified" | "paper-suggested" | "needs-review" | "legacy-import";
 
 const REVIEW_FILTER_HELP: Record<ReviewFilter, string> = {
   all: "Shows every curve allowed by the collection, paper-focus and search filters.",
+  trusted: "Curves confirmed as trusted by the project owner.",
   verified: "Only curves whose complete required metadata has been checked against a source.",
   "paper-suggested": "A likely source paper was found automatically, but the match still needs human confirmation.",
   "needs-review": "One or more required metadata fields or source links still need review.",
@@ -96,6 +99,7 @@ export function AfmCurveExplorer({ dataset }: { dataset: AfmCurveDataset }) {
 
   const reviewCounts = useMemo<Record<ReviewFilter, number>>(() => ({
     all: reviewScope.length,
+    trusted: reviewScope.filter((curve) => matchesReviewFilter(curve, "trusted")).length,
     verified: reviewScope.filter((curve) => matchesReviewFilter(curve, "verified")).length,
     "paper-suggested": reviewScope.filter((curve) => matchesReviewFilter(curve, "paper-suggested")).length,
     "needs-review": reviewScope.filter((curve) => matchesReviewFilter(curve, "needs-review")).length,
@@ -134,13 +138,13 @@ export function AfmCurveExplorer({ dataset }: { dataset: AfmCurveDataset }) {
       <DataReadiness dataset={dataset} localDraftCount={localDraftCurves.length} />
 
       <section id="afm-curve-browser" className="panel scroll-mt-4 overflow-hidden">
-        <div className="border-b border-ink-200 bg-white/80 p-4 sm:p-5">
+        <div className={`${SCHOOL_SECTION_HEADER} p-4 sm:p-5`}>
           <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
             <div>
               <p className="label-eyebrow text-brand-700">Curve browser</p>
               <h2 className="mt-1 text-xl font-semibold tracking-tight text-ink-950">Measured AFM force curves</h2>
               <p className="mt-1 max-w-2xl text-sm text-ink-600">
-                Browse digitized curves together with field-level review status and electrochemical context.
+                Browse curves, experimental conditions, source figures and downloadable data.
               </p>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -162,10 +166,11 @@ export function AfmCurveExplorer({ dataset }: { dataset: AfmCurveDataset }) {
                 onChange={(event) => setReviewFilter(event.target.value as ReviewFilter)}
                 className="min-h-10 rounded-lg border border-ink-200 bg-white px-3 text-sm text-ink-800 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-100"
               >
-                <option value="all">All review states ({reviewCounts.all})</option>
-                <option value="verified">Fully metadata verified ({reviewCounts.verified})</option>
+                <option value="all">All curves ({reviewCounts.all})</option>
+                <option value="trusted">Trusted ({reviewCounts.trusted})</option>
+                <option value="verified">Metadata checked ({reviewCounts.verified})</option>
                 <option value="paper-suggested">Paper link suggested ({reviewCounts["paper-suggested"]})</option>
-                <option value="needs-review">Needs metadata review ({reviewCounts["needs-review"]})</option>
+                <option value="needs-review">Additional metadata ({reviewCounts["needs-review"]})</option>
                 <option value="legacy-import">Manual / legacy source ({reviewCounts["legacy-import"]})</option>
               </select>
               <label className="sr-only" htmlFor="afm-search">Search AFM curves</label>
@@ -215,7 +220,7 @@ export function AfmCurveExplorer({ dataset }: { dataset: AfmCurveDataset }) {
                       <span className="block truncate text-sm font-semibold text-ink-900">{curveBrowserTitle(curve)}</span>
                       <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-ink-500">
                         <span className="flex min-w-0 items-center gap-1.5 truncate"><CurveToneDot curve={curve} /><span className="truncate">{curveBrowserSubtitle(curve)}</span></span>
-                        <span className="shrink-0 font-mono">{curve.review.verifiedPercent}% verified</span>
+                        <span className={`shrink-0 text-[10px] font-semibold ${curve.trust?.status === "trusted" ? "text-brand-700" : "text-ink-500"}`}>{curve.trust?.status === "trusted" ? "Trusted" : "Saved"}</span>
                       </span>
                     </button>
                   </li>
@@ -250,14 +255,19 @@ export function AfmCurveExplorer({ dataset }: { dataset: AfmCurveDataset }) {
 function DataReadiness({ dataset, localDraftCount }: { dataset: AfmCurveDataset; localDraftCount: number }) {
   const summary = dataset.summary;
   return (
-    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <Metric label="Browsable curves" value={summary.totalCurves + localDraftCount} detail={`${summary.qualifiedNewCurves} new + ${summary.legacyCleanedCurves} legacy${localDraftCount ? ` + ${localDraftCount} local review` : ""}`} />
-      <Metric label="Metadata verified" value={summary.metadataCompleteCurves} detail="all required fields checked" tone="verified" />
-      <Metric label="Model ready" value={summary.modelEligibleCurves} detail="complete digitization + verified source" tone="verified" />
-      <Metric label="Paper suggestions" value={summary.paperSuggestedCurves} detail={`${summary.paperSuggestedFolderGroups} folders await review`} tone="suggested" />
+      <Metric label="Trusted curves" value={summary.trustedCurves} detail="confirmed by the project owner" tone="verified" />
+      <Metric label="Source linked" value={summary.paperLinkedCurves} detail="paper and figure available" />
       <Metric label="Ionic identity" value={summary.curvesWithIonicIdentity} detail="name, cation and anion present" />
       <Metric label="Applied potential" value={summary.curvesWithPotential} detail="linked to individual curves" />
-      <div className="panel border-amber-200 bg-amber-50/80 p-4 sm:col-span-2 xl:col-span-6">
+      <details className="panel p-4 sm:col-span-2 xl:col-span-5">
+        <summary className="cursor-pointer text-sm font-semibold text-ink-700">Technical coverage details</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <Metric label="Metadata verified" value={summary.metadataCompleteCurves} detail="all required fields checked" />
+          <Metric label="Model ready" value={summary.modelEligibleCurves} detail="compatible completeness and source checks" />
+          <Metric label="Paper suggestions" value={summary.paperSuggestedCurves} detail={`${summary.paperSuggestedFolderGroups} folders await review`} />
+        </div>
         <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="font-mono text-[10px] font-semibold uppercase tracking-eyebrow text-amber-800">Electrochemical linkage</p>
@@ -271,7 +281,7 @@ function DataReadiness({ dataset, localDraftCount }: { dataset: AfmCurveDataset;
             <CoverageChip label="Electric field" value={summary.curvesWithElectricField} />
           </div>
         </div>
-      </div>
+      </details>
     </section>
   );
 }
@@ -280,9 +290,9 @@ function Metric({ label, value, detail, tone = "default" }: { label: string; val
   const labelClass = tone === "verified" ? "text-brand-700" : tone === "suggested" ? "text-amber-700" : "text-ink-500";
   const valueClass = tone === "verified" ? "text-brand-800" : tone === "suggested" ? "text-amber-800" : "text-ink-950";
   return (
-    <div className={`panel p-4 ${tone === "verified" ? "border-brand-200 bg-brand-50/70" : tone === "suggested" ? "border-amber-200 bg-amber-50/70" : "bg-white/85"}`}>
-      <p className={`font-mono text-[10px] font-semibold uppercase tracking-eyebrow ${labelClass}`}>{label}</p>
-      <p className={`mt-2 font-mono text-3xl font-semibold tnum ${valueClass}`}>{value}</p>
+    <div className={`rounded-xl border p-4 ${tone === "suggested" ? "border-amber-200 bg-amber-50/70" : "border-[#dce0e4] bg-white shadow-[0_2px_8px_rgba(24,39,48,0.025)]"}`}>
+      <p className={`text-xs font-medium ${labelClass}`}>{label}</p>
+      <p className={`mt-2 text-3xl font-semibold tabular-nums ${valueClass}`}>{value}</p>
       <p className="mt-1 text-xs text-ink-600">{detail}</p>
     </div>
   );
@@ -299,9 +309,7 @@ function CurveDetail({ curve, comparisonCurves }: { curve: AfmCurveRecord; compa
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={curve.status} />
-            <ReviewBadge state={curve.review.state} />
-            <DigitizationBadge curve={curve} />
+            {curve.trust?.status === "trusted" ? <TrustedBadge /> : <StatusBadge status={curve.status} />}
             {curve.paperCandidate?.status.includes("suggested") ? <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-800">Paper suggested</span> : null}
             <span className="chip">{curve.collection === "qualified-new" ? "New extraction" : curve.digitization.quality === "complete" ? "Source re-digitized" : "Manual / legacy representative"}</span>
           </div>
@@ -328,7 +336,7 @@ function CurveDetail({ curve, comparisonCurves }: { curve: AfmCurveRecord; compa
             <p className="text-xs font-semibold uppercase tracking-eyebrow text-brand-700">Experimental context</p>
             <h4 id={`context-${curve.id}`} className="mt-1 text-lg font-semibold text-ink-950">Experimental system summary</h4>
           </div>
-          <p className="text-sm text-ink-600">Only reported values appear in this summary; review status remains visible beside every field.</p>
+          <p className="text-sm text-ink-600">Conditions associated with this curve. Sources and diagnostics are available below.</p>
         </div>
         <div className="grid gap-3 md:grid-cols-2">
           <ContextCard title="Ionic liquid" accent="cyan" className="md:col-span-2">
@@ -373,11 +381,13 @@ function CurveDetail({ curve, comparisonCurves }: { curve: AfmCurveRecord; compa
 
       <details className="group overflow-hidden rounded-xl border border-ink-200 bg-white">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink-800 hover:bg-ink-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-200">
-          Review, acquisition and provenance details
+          Technical details and source records
           <span className="font-mono text-xs text-ink-500 group-open:hidden">Show</span>
           <span className="hidden font-mono text-xs text-ink-500 group-open:inline">Hide</span>
         </summary>
         <div className="space-y-4 border-t border-ink-100 p-4">
+          <div className="flex flex-wrap gap-2"><ReviewBadge state={curve.review.state} /><DigitizationBadge curve={curve} /></div>
+          {curve.trust?.status === "trusted" ? <p className="text-xs leading-5 text-ink-600">Trusted by the project owner on {curve.trust.confirmedAt.slice(0, 10)}. {curve.trust.note}</p> : null}
           <ReviewProgress curve={curve} />
           {curve.paperCandidate?.requiresReview && curve.paperCandidate.candidate ? <SuggestedPaperPanel curve={curve} /> : null}
           <div className="grid gap-4 xl:grid-cols-3">
@@ -432,6 +442,7 @@ function CurveDetail({ curve, comparisonCurves }: { curve: AfmCurveRecord; compa
 }
 
 function matchesReviewFilter(curve: AfmCurveRecord, reviewFilter: ReviewFilter) {
+  if (reviewFilter === "trusted") return curve.trust?.status === "trusted";
   if (reviewFilter === "verified") return curve.review.state === "verified";
   if (reviewFilter === "paper-suggested") return Boolean(curve.paperCandidate?.status.includes("suggested"));
   if (reviewFilter === "needs-review") return curve.review.state !== "verified";
@@ -447,6 +458,10 @@ export function curveBrowserTitle(curve: AfmCurveRecord) {
 }
 
 function curveBrowserSubtitle(curve: AfmCurveRecord) {
+  if (curve.source.recognitionMethod?.startsWith("source-assisted")) {
+    // Keep additive/OCP/partial labels to distinguish paired source series.
+    return curve.label.split(" · ").slice(2).join(" · ") || curve.label;
+  }
   const conditions = [
     curve.context.electrochemistry.electrodePotential.value == null
       ? null
@@ -524,7 +539,7 @@ function ContextCard({ title, accent, className = "", children }: { title: strin
 
 function VisibleMetadataLine<T>({ label, field }: { label: string; field: CuratedField<T> }) {
   if (field.value === null || field.value === "" || field.status === "not-reported") return null;
-  return <MetadataLine label={label} field={field} size="large" />;
+  return <div className="flex items-start justify-between gap-3"><dt className="text-sm text-ink-600">{label}</dt><dd className="max-w-[70%] break-words text-right text-sm font-medium text-ink-950">{formatCuratedField(field)}</dd></div>;
 }
 
 function IonStructureCard({ curve, kind }: { curve: AfmCurveRecord; kind: "cation" | "anion" }) {
@@ -542,7 +557,7 @@ function IonStructureCard({ curve, kind }: { curve: AfmCurveRecord; kind: "catio
           <p className="mt-1 break-words text-sm font-semibold leading-5 text-ink-900">{label}</p>
         </div>
         <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${canRender ? "bg-brand-50 text-brand-700" : "bg-amber-50 text-amber-800"}`}>
-          {resolved ? "Curated" : reviewedRecordSmiles ? "Reviewed" : "Needs review"}
+          {resolved ? "Curated" : reviewedRecordSmiles ? "Reviewed" : "Unavailable"}
         </span>
       </div>
       <div className="mt-2 flex min-h-28 items-center justify-center rounded-md bg-white">
@@ -551,7 +566,7 @@ function IonStructureCard({ curve, kind }: { curve: AfmCurveRecord; kind: "catio
         ) : (
           <div className="px-3 text-center">
             <span className="text-2xl text-ink-300">{kind === "cation" ? "+" : "−"}</span>
-            <p className="mt-1 text-[10px] leading-4 text-amber-800">Structure not drawn until the ion identity is chemically validated.</p>
+            <p className="mt-1 text-[10px] leading-4 text-ink-500">Structure unavailable for this identifier.</p>
           </div>
         )}
       </div>
@@ -585,7 +600,7 @@ function LayeringPanel({ curve }: { curve: AfmCurveRecord }) {
           </span>
         ))}
       </div>
-      {partial ? <p className="mt-3 text-xs leading-5 text-rose-900">This trace is retained for inspection but excluded from modeling because the near-surface force segment is missing.</p> : null}
+      {partial ? <p className="mt-3 text-xs leading-5 text-ink-600">The extracted trace has missing source samples; the reported layer annotations are retained separately.</p> : null}
     </section>
   );
 }
@@ -612,9 +627,7 @@ function RelatedElectrochemistryPanel({ curve }: { curve: AfmCurveRecord }) {
                 <h5 className="text-sm font-semibold text-ink-950">{measurement.kind}</h5>
                 <p className="mt-1 font-mono text-lg font-semibold text-cyan-900">{formatNumber(measurement.value)} {measurement.unit}</p>
               </div>
-              <span className="rounded-md bg-cyan-100 px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-cyan-800">
-                {Math.round(measurement.confidence * 100)}% confidence
-              </span>
+              <span className="rounded-md bg-cyan-100 px-2 py-1 text-[10px] font-semibold text-cyan-800">Same-paper measurement</span>
             </div>
             <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
               <TraceRow label="Potential" value={measurement.electrodePotentialV === null ? "Not reported" : `${formatNumber(measurement.electrodePotentialV)} V`} />
@@ -622,6 +635,7 @@ function RelatedElectrochemistryPanel({ curve }: { curve: AfmCurveRecord }) {
               <TraceRow label="Temperature" value={measurement.temperatureK === null ? "Not reported" : `${formatNumber(measurement.temperatureK - 273.15)} °C`} />
             </dl>
             <p className="mt-3 border-t border-cyan-100 pt-3 text-xs leading-5 text-ink-700">{measurement.relation}</p>
+            <details className="mt-2 text-[10px] text-ink-500"><summary className="cursor-pointer">Technical details</summary><p>Link diagnostic: {Math.round(measurement.confidence * 100)}%</p></details>
           </article>
         ))}
       </div>
@@ -747,7 +761,8 @@ function AfmDependenciesPanel({ dependencies }: { dependencies: AfmCurveDependen
                 </div>
               ))}
             </div>
-            <p className="mt-1 text-[10px] text-ink-400">{dependency.basis === "verified-metadata" ? "Source: reviewed layering metadata" : "Source: same-paper digitized curve comparison"} · Confidence {Math.round(dependency.confidence * 100)}%</p>
+            <p className="mt-1 text-[10px] text-ink-400">{dependency.basis === "verified-metadata" ? "Source: reviewed layering metadata" : "Source: same-paper digitized curve comparison"}</p>
+            <details className="mt-1 text-[10px] text-ink-400"><summary className="cursor-pointer">Technical details</summary><p>Dependency diagnostic: {Math.round(dependency.confidence * 100)}%</p></details>
           </article>
         ))}
       </div>
@@ -934,7 +949,12 @@ function CurvePlot({ curve, embedded = false }: { curve: AfmCurveRecord; embedde
   const zeroInRange = yMin <= 0 && yMax >= 0;
   const relativeAxes = curve.xUnit.startsWith("relative") || curve.yUnit.startsWith("relative");
   const gradientId = `afm-plot-${curve.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-  const tone = curve.status === "source-verified"
+  const partialExtraction = curve.digitization.quality === "partial";
+  const tone = curve.trust?.status === "trusted"
+    ? { stroke: "#0d9488", point: "#0f766e", wash: "#ccfbf1", label: "Trusted curve", dotClass: "bg-brand-600" }
+    : partialExtraction
+    ? { stroke: "#b45309", point: "#92400e", wash: "#fef3c7", label: "Source-linked · partial extraction", dotClass: "bg-amber-600" }
+    : curve.status === "source-verified"
     ? { stroke: "#0d9488", point: "#0f766e", wash: "#ccfbf1", label: "Source-verified measurement", dotClass: "bg-brand-600" }
     : curve.collection === "legacy-cleaned"
       ? { stroke: "#8b5cf6", point: "#7c3aed", wash: "#ede9fe", label: "Manual / legacy model series", dotClass: "bg-violet-500" }
@@ -988,15 +1008,15 @@ function CurvePlot({ curve, embedded = false }: { curve: AfmCurveRecord; embedde
         {displayPoints.map(([x, y], index) => <circle key={`${index}-${x}-${y}`} cx={sx(x)} cy={sy(y)} r="1.75" fill={tone.point} fillOpacity="0.9" />)}
         {relativeAxes ? <text x={margin.left + 8} y={margin.top + 16} fontSize="10" fontWeight="600" fill="#b45309" fontFamily="ui-monospace, monospace">RELATIVE PIXEL SPACE · CALIBRATION PENDING</text> : null}
         <text x={(margin.left + width - margin.right) / 2} y={height - 13} textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569" fontFamily="ui-monospace, monospace">{relativeAxes ? "Relative horizontal position" : `Separation · ${curve.xUnit}`}</text>
-        <text transform={`translate(18 ${(margin.top + height - margin.bottom) / 2}) rotate(-90)`} textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569" fontFamily="ui-monospace, monospace">{relativeAxes ? "Relative vertical position" : `Force · ${curve.yUnit}`}</text>
+        <text transform={`translate(18 ${(margin.top + height - margin.bottom) / 2}) rotate(-90)`} textAnchor="middle" fontSize="11" fontWeight="600" fill="#475569" fontFamily="ui-monospace, monospace">{relativeAxes ? "Relative vertical position" : `${afmOrdinateLabel(curve.yUnit)} · ${curve.yUnit}`}</text>
       </svg>
       <figcaption className="flex flex-col gap-1 border-t border-ink-100 bg-ink-50/60 px-4 py-2.5 text-xs text-ink-600 sm:flex-row sm:items-center sm:justify-between">
         <span>
           {relativeAxes
-            ? "Relative-pixel review draft: physical axis endpoints and units are not yet approved."
+            ? "Relative coordinates; physical axes are not available yet."
             : displaySeries.hiddenPointCount
             ? "Display-only cleanup hides the repeated endpoint extrapolation; the stored model series and exports are unchanged."
-            : "Units are displayed only when supported by the linked figure or reviewed source."}
+            : partialExtraction ? "Source gaps are preserved; separate segments are not joined." : "Physical axes and units follow the linked source."}
         </span>
         <span className="font-mono text-[10px] text-ink-500">{relativeAxes ? "physical ranges pending" : `x ${formatNumber(Math.min(...xs))}–${formatNumber(Math.max(...xs))} ${curve.xUnit} · y ${formatNumber(Math.min(...ys))}–${formatNumber(Math.max(...ys))} ${curve.yUnit}`}</span>
       </figcaption>
@@ -1005,8 +1025,12 @@ function CurvePlot({ curve, embedded = false }: { curve: AfmCurveRecord; embedde
 }
 
 function CurveToneDot({ curve }: { curve: AfmCurveRecord }) {
-  const className = curve.status === "source-verified" ? "bg-brand-600" : curve.collection === "legacy-cleaned" ? "bg-violet-500" : "bg-amber-500";
+  const className = curve.trust?.status === "trusted" || curve.status === "source-verified" ? "bg-brand-600" : curve.collection === "legacy-cleaned" ? "bg-violet-500" : "bg-cyan-500";
   return <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${className}`} aria-hidden="true" />;
+}
+
+function TrustedBadge() {
+  return <span className="rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-brand-800" data-testid="afm-trusted-badge">Trusted</span>;
 }
 
 function StatusBadge({ status }: { status: AfmCurveRecord["status"] }) {
@@ -1143,7 +1167,7 @@ async function downloadCurvePng(curve: AfmCurveRecord, filename: string) {
   context.lineWidth = 3;
   context.lineJoin = "round";
   context.beginPath();
-  curve.points.forEach(([x, y], index) => index ? context.lineTo(sx(x), sy(y)) : context.moveTo(sx(x), sy(y)));
+  appendAfmCurveTracePath(context, curve.points.map(([x, y]) => [sx(x), sy(y)] as const), curve.segmentStarts);
   context.stroke();
 
   context.fillStyle = "#334155";
@@ -1153,7 +1177,7 @@ async function downloadCurvePng(curve: AfmCurveRecord, filename: string) {
   context.save();
   context.translate(48, (margin.top + plotBottom) / 2);
   context.rotate(-Math.PI / 2);
-  context.fillText(`Force · ${curve.yUnit}`, 0, 0);
+  context.fillText(`${afmOrdinateLabel(curve.yUnit)} · ${curve.yUnit}`, 0, 0);
   context.restore();
 
   const conditions = pngConditionLines(curve);

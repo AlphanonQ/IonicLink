@@ -33,6 +33,25 @@ assert.equal(inferGenericAfmPanelConditions(demaCaption, demaCaption, "A").elect
 assert.equal(inferGenericAfmPanelConditions(demaCaption, demaCaption, "B").electrodePotential.value, 0.5);
 assert.equal(inferGenericAfmPanelConditions(demaCaption, demaCaption, "C").electrodePotential.value, 2);
 
+const groupedCaption = "Fig. 3 Force curves in mica–EAN–silica at 50 (a, c and e) and 80 1 C (b, d and f), employing approach rates: 0.4 Hz (a and b), 1.1 Hz (c and d), and 4.4 Hz (e and f).";
+for (const [index, label] of [..."ABCDEF"].entries()) {
+  const conditions = inferGenericAfmPanelConditions(groupedCaption, "The paper also discusses [EMIM][TFSI] at 300 K, 10 Hz and 1 V.", label);
+  assert.equal(conditions.temperatureK?.value, index % 2 ? 353.15 : 323.15, label);
+  assert.equal(conditions.approachRateHz?.value, [0.4, 1.1, 4.4][Math.floor(index / 2)], label);
+  assert.equal(conditions.ionicLiquid.value, "EAN");
+  assert.equal(conditions.substrate.value, "mica");
+  assert.equal(conditions.electrodePotential.value, null);
+}
+const noCaptionTemperature = inferGenericAfmPanelConditions("Fig. 3 Force curves in EAN on mica (a-b).", "Measurements at 298 K and 1 Hz.", "A");
+assert.equal(noCaptionTemperature.temperatureK?.value, null);
+assert.equal(noCaptionTemperature.approachRateHz?.value, null);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 25 °C (a) and 80 °C (b).", "", "A").temperatureK?.value, 298.15);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 25 °C (a) and 80 °C (b).", "", "B").temperatureK?.value, 353.15);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 300 K, (a) approach and (b) retract.", "", "A").temperatureK?.value, 300);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 25 °C (a). A second curve (b).", "", "B").temperatureK?.value, null);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 1 Hz (a) and 10 Hz (b).", "", "A").approachRateHz?.value, 1);
+assert.equal(inferGenericAfmPanelConditions("Fig. 3 Force curves at 1 Hz (a) and 10 Hz (b).", "", "B").approachRateHz?.value, 10);
+
 const width = 1200;
 const height = 1000;
 const canvas = createCanvas(width, height);

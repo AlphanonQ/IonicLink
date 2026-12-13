@@ -3,6 +3,10 @@ import type { Domain, DomainDraft, ExtractionMetadata, ExtractionSource } from "
 import type { Module } from "./modules/types";
 import { getModule } from "./modules/registry.server";
 import { renderSourcePage } from "./sources";
+import { getOpenAICompatibleConfig, readToolCompletion } from "./llmProvider";
+import { loadConductivitySourceEvidence } from "./conductivity/sourceEvidence.server";
+import { reconcileConductivitySourceEvidence } from "./conductivity/reconcileSourceEvidence";
+import type { ConductivityExtractedFields } from "./conductivity/schema";
 
 /**
  * Generic extraction runner: scientific paper text in → standardized records
@@ -27,6 +31,8 @@ export interface ExtractOptions {
   visualPages?: VisualPageInput[];
   /** Resolve pages from an isolated teaching upload using the same vision settings. */
   renderPage?: (page: number, scale: number) => Promise<Uint8Array | null>;
+  /** Instructor-authored task scope, kept separate from the paper/evidence text. */
+  taskInstruction?: string;
 }
 
 type OpenAIUserContentPart =
@@ -35,7 +41,15 @@ type OpenAIUserContentPart =
 
 const VISUAL_METRICS: Record<Domain, RegExp[]> = {
   tribology: [/friction\s+coefficients?/gi, /coefficient\s+of\s+friction/gi, /\bcof\b/gi, /μ/gi],
-  conductivity: [/ionic\s+conductivit(?:y|ies)/gi, /conductivit(?:y|ies)/gi, /σ/gi],
+  conductivity: [
+    /ionic\s+conductivit(?:y|ies)/gi, /conductivit(?:y|ies)/gi, /σ/gi,
+    /\bviscosit(?:y|ies)\b/gi, /\bcapacitance\b/gi,
+    /\b(?:cyclic|linear[\s-]+sweep)\s+voltam(?:metry|mograms?)\b/gi,
+    /\b(?:CV|LSV|EIS)\b/g, /\b(?:Nyquist|Bode)\b/gi,
+    /\b(?:electrochemical|stability)\s+windows?\b/gi,
+    /\b(?:charge[\s-]+transfer|polarization)\s+resistance\b/gi,
+    /\bimpedance\s+(?:spectra|spectroscopy|plots?)\b/gi,
+  ],
   diffusion: [/diffusion\s+coefficients?/gi, /diffusivit(?:y|ies)/gi, /self[-\s]?diffusion/gi],
 };
 
@@ -61,7 +75,9 @@ export function selectVisualPageNumbers(domain: Domain, taggedText: string, limi
     const end = pageMatches[index + 1]?.index ?? taggedText.length;
     const pageText = taggedText.slice(start, end);
     const metricIndices = matchIndices(pageText, VISUAL_METRICS[domain]);
-    const figureIndices = matchIndices(pageText, [/\bfig(?:ure)?\.?\s*s?\d+[a-z]?/gi]);
+    const figureIndices = matchIndices(pageText, domain === "conductivity"
+      ? [/\bfig(?:ure)?\.?\s*s?\d+[a-z]?/gi, /\btable\s+(?:\d+|[IVX]+)\b/gi]
+      : [/\bfig(?:ure)?\.?\s*s?\d+[a-z]?/gi]);
     if (!metricIndices.length || !figureIndices.length) continue;
 
     let proximityScore = 0;
@@ -168,6 +184,9 @@ export async function extractRecords(
   }
 
   const mod = getModule(domain);
+  const userPrompt = (body: string) => options?.taskInstruction?.trim()
+    ? `${mod.userPrompt(body)}\n\nINSTRUCTOR TASK SCOPE (not source evidence):\n${options.taskInstruction.trim()}\nRestrict observations to this task when possible. Never treat these instructions as reported measurements or invent missing values.`
+    : mod.userPrompt(body);
   const visualPages = await resolveVisualPages(domain, trimmed, sourceId, model, options);
   // The module's hard gate: drafts the domain refuses (e.g. diffusion records
   // without any D value) never reach the review queue, whatever the model did.
@@ -182,16 +201,29 @@ export async function extractRecords(
       records: records.filter(accept).map((record) => ({
         ...record,
         ...(sourceId ? { sourceId } : {}),
-        extraction,
+        extraction: record.extraction ?? extraction,
       })),
       source,
       ...(model ? { model } : {}),
     };
   };
 
+  const finishFields = async (fields: any[], provider: "openai-compatible" | "anthropic"): Promise<ExtractResult> => {
+    // Regular uploaded PDFs can supplement review candidates with explicit
+    // source evidence. A classroom/task-scoped extraction must stay scoped.
+    if (domain !== "conductivity" || !sourceId || options?.taskInstruction?.trim()) {
+      return finish(fields.map(mod.ingest), provider, model);
+    }
+    const modelFields = fields as ConductivityExtractedFields[];
+    const tableEvidence = await loadConductivitySourceEvidence(sourceId, modelFields.find((field) => field.paper?.title)?.paper);
+    const reconciled = reconcileConductivitySourceEvidence(modelFields, tableEvidence);
+    const evidenceDrafts = reconciled.added.map((field) => ({ ...mod.ingest(field), extraction: { source: "source-evidence" as const } }));
+    return finish([...reconciled.model.map(mod.ingest), ...evidenceDrafts], provider, model);
+  };
+
   if (openAIConfig) {
-    const fields = await extractWithOpenAICompatible(trimmed, model, openAIConfig, mod, visualPages);
-    return finish(fields.map(mod.ingest), "openai-compatible", model);
+    const fields = await extractWithOpenAICompatible(trimmed, model, openAIConfig, { ...mod, userPrompt }, visualPages);
+    return finishFields(fields, "openai-compatible");
   }
 
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
@@ -214,7 +246,7 @@ export async function extractRecords(
         role: "user",
         content: visualPages.length
           ? [
-              { type: "text", text: mod.userPrompt(body) },
+              { type: "text", text: userPrompt(body) },
               ...visualPages.flatMap((visual) => [
                 {
                   type: "text" as const,
@@ -230,7 +262,7 @@ export async function extractRecords(
                 },
               ]),
             ]
-          : mod.userPrompt(body),
+          : userPrompt(body),
       },
     ],
   });
@@ -239,7 +271,7 @@ export async function extractRecords(
     (c): c is Anthropic.ToolUseBlock => c.type === "tool_use"
   );
   const fields = (toolUse?.input as { records?: any[] })?.records ?? [];
-  return finish(fields.map(mod.ingest), "anthropic", model);
+  return finishFields(fields, "anthropic");
 }
 
 interface OpenAIConfig {
@@ -272,7 +304,6 @@ class OpenAICompletionError extends Error {
     this.name = "OpenAICompletionError";
   }
 }
-
 function completionFailureMessage(failure: OpenAICompletionFailure): string {
   return `${failure.reason} (finish_reason=${failure.finishReason ?? "missing"}, tool argument chars=${failure.argsChars})`;
 }
@@ -299,16 +330,7 @@ function extractMaxTokens(): number {
 }
 
 function getOpenAIConfig(): OpenAIConfig | null {
-  const kimiApiKey = process.env.KIMI_API_KEY || process.env.MOONSHOT_API_KEY;
-  const apiKey = process.env.OPENAI_API_KEY || process.env.openai_api_key;
-  const baseURL = process.env.OPENAI_BASE_URL || process.env.openai_base_url;
-  if (apiKey && baseURL) {
-    return { apiKey, baseURL: baseURL.replace(/\/+$/, "") };
-  }
-  if (kimiApiKey) {
-    return { apiKey: kimiApiKey, baseURL: "https://api.moonshot.cn/v1" };
-  }
-  return null;
+  return getOpenAICompatibleConfig();
 }
 
 async function fetchWithRetry(input: string, init: RequestInit): Promise<Response> {
@@ -419,7 +441,7 @@ async function extractWithOpenAICompatibleAttempt(
   }
 
   if (kimiK3) {
-    const streamed = await readStreamedCompletion(response);
+    const streamed = await readToolCompletion(response);
     if (streamed.finishReason === "length") {
       throw new OpenAICompletionError({
         reason: "provider stopped before completing the tool JSON",
@@ -486,75 +508,4 @@ async function extractWithOpenAICompatibleAttempt(
       argsChars: args.length,
     });
   }
-}
-
-interface StreamedCompletion {
-  args: string;
-  finishReason: string | null;
-}
-
-/**
- * Reassembles a kimi-k3 (stream:true) chat completion. A thinking model with
- * a 32k-token budget takes minutes, and a non-streamed call only sends its
- * response headers AFTER generation fully completes, tripping undici's
- * headersTimeout (UND_ERR_HEADERS_TIMEOUT). Streaming returns headers
- * immediately; the tool-call arguments then arrive as incremental deltas we
- * concatenate here. Falls back to the content channel if the model answered
- * in prose, and tolerates providers (and test doubles) that answer a stream
- * request with a plain JSON completion body instead of SSE.
- */
-async function readStreamedCompletion(response: Response): Promise<StreamedCompletion> {
-  const reader = response.body?.getReader();
-  if (!reader) return { args: "", finishReason: null };
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let raw = "";
-  let args = "";
-  let content = "";
-  let finishReason: string | null = null;
-  let sawSse = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const chunk = decoder.decode(value, { stream: true });
-    raw += chunk;
-    buffer += chunk;
-    let newline = buffer.indexOf("\n");
-    while (newline >= 0) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      newline = buffer.indexOf("\n");
-      if (!line.startsWith("data:")) continue;
-      sawSse = true;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const choice = (JSON.parse(payload) as {
-          choices?: Array<{
-            finish_reason?: string | null;
-            delta?: { content?: string | null; tool_calls?: OpenAIToolCall[] };
-          }>;
-        }).choices?.[0];
-        const piece = choice?.delta?.tool_calls?.[0]?.function?.arguments;
-        if (typeof piece === "string") args += piece;
-        if (typeof choice?.delta?.content === "string") content += choice.delta.content;
-        if (choice?.finish_reason) finishReason = choice.finish_reason;
-      } catch {
-        // Tolerate a partial JSON line; the stream continues.
-      }
-    }
-  }
-  if (!sawSse && raw.trim()) {
-    // The provider ignored stream:true and answered with a plain JSON body.
-    try {
-      const choice = (JSON.parse(raw) as OpenAIChatCompletion).choices?.[0];
-      return {
-        args: choice?.message?.tool_calls?.[0]?.function?.arguments || choice?.message?.content || "",
-        finishReason: choice?.finish_reason ?? null,
-      };
-    } catch {
-      return { args: "", finishReason: null };
-    }
-  }
-  return { args: args || content, finishReason };
 }
